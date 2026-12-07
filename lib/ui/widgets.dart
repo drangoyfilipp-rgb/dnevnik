@@ -509,7 +509,8 @@ class DayHeader extends StatelessWidget {
     final c = Theme.of(context).colorScheme;
     final isToday = sameDay(day.date, today());
     final isTomorrow = sameDay(day.date, today().add(const Duration(days: 1)));
-    final title = label ?? dayLong(day.date);
+    // Короткий формат «Пн, 7 декабря», чтобы заголовок не переносился на две строки.
+    final title = label ?? '${weekdaysShort[day.date.weekday - 1]}, ${dayMonth(day.date)}';
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 18, 0, 8),
       child: Row(children: [

@@ -10,6 +10,13 @@ import 'widgets.dart';
 
 String _periodRange(StudyPeriod p) => '${dayMonth(p.start)} — ${dayMonth(p.end)}';
 
+String _count(int n, String one, String few, String many) {
+  final m10 = n % 10, m100 = n % 100;
+  if (m10 == 1 && m100 != 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
 // ───────────────────────── Лента ─────────────────────────
 
 class FeedTab extends StatelessWidget {
@@ -92,7 +99,7 @@ class FeedTab extends StatelessWidget {
             children.add(Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(children: [
-                DayHeader(day: d, homeworkOnly: true, label: dayLong(d.date)),
+                DayHeader(day: d, homeworkOnly: true),
                 for (final l in d.lessons.where((l) => l.hasHomework)) HomeworkCard(lesson: l, date: d.date),
               ]),
             ));
@@ -217,10 +224,10 @@ class _HeroCard extends StatelessWidget {
                 if (avg != null)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: white, borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
                     child: Text('ср. ${fmtAvg(avg)}',
                         style: t.labelSmall?.copyWith(
-                            color: palette.hero.first, fontWeight: FontWeight.w800)),
+                            color: Colors.black87, fontWeight: FontWeight.w800)),
                   ),
               ]),
             ),
@@ -553,7 +560,7 @@ class _HomeworkTabState extends State<HomeworkTab> {
                 style: t.labelMedium?.copyWith(color: c.onSurfaceVariant),
               ),
               const Spacer(),
-              Text('${subjects.length} ${subjects.length == 1 ? 'предмет' : 'предметов'}',
+              Text('${subjects.length} ${_count(subjects.length, 'предмет', 'предмета', 'предметов')}',
                   style: t.labelSmall?.copyWith(color: c.onSurfaceVariant)),
             ]),
           ),

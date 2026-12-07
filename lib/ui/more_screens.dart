@@ -93,6 +93,18 @@ class MoreTab extends StatelessWidget {
                     child: Text(repo.renewing ? 'Продлеваю…' : 'Продлить'),
                   ),
                 ]),
+              ] else if (!repo.loggedIn) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: heroFg.withValues(alpha: 0.18),
+                    foregroundColor: heroFg,
+                  ),
+                  onPressed: () => Navigator.push(
+                      context, MaterialPageRoute(builder: (_) => const LoginWebView(cleanStart: true))),
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: const Text('Войти через Госуслуги'),
+                ),
               ] else ...[
                 const SizedBox(height: 12),
                 Align(
