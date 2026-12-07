@@ -49,6 +49,35 @@ class MoreTab extends StatelessWidget {
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen())),
       ),
       const Divider(),
+      ListenableBuilder(
+        listenable: repo,
+        builder: (context, _) {
+          final c = Theme.of(context).colorScheme;
+          final expired = repo.sessionExpired;
+          return ListTile(
+            leading: Icon(
+              expired ? Icons.lock_outline : Icons.verified_user_outlined,
+              color: expired ? c.error : null,
+            ),
+            title: Text(expired ? 'Нужен вход в Госуслуги' : 'Вход в Госуслуги сохранён'),
+            subtitle: Text(repo.sessionInfo),
+            trailing: TextButton(
+              onPressed: repo.renewing
+                  ? null
+                  : () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final ok = await repo.reloginSilently();
+                      messenger.showSnackBar(SnackBar(
+                        content: Text(ok
+                            ? 'Сессия продлена, вход не потребуется'
+                            : 'Продлить не удалось — войдите заново'),
+                      ));
+                    },
+              child: Text(repo.renewing ? 'Продлеваю…' : 'Продлить'),
+            ),
+          );
+        },
+      ),
       ListTile(
         leading: const Icon(Icons.login),
         title: const Text('Войти заново'),

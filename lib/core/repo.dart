@@ -11,6 +11,7 @@ import 'diagnostics.dart';
 import 'models.dart';
 import 'myschool.dart';
 import 'net.dart';
+import 'session.dart';
 import 'settings.dart';
 import 'util.dart';
 
@@ -59,6 +60,21 @@ class Repo extends ChangeNotifier {
   Future<void>? _refreshing;
   Timer? _probe;
   Timer? _saveTimer;
+  Timer? _renew;
+  bool renewing = false;
+
+  /// `exp` of the current `acc_t` (JWT); null when the portal issues an opaque one.
+  DateTime? sessionUntil;
+
+  /// Last time the hidden WebView renewed the session through ESIA SSO.
+  DateTime? renewedAt;
+
+  /// `acc_t` lives about an hour: renew it before the API has a chance to answer 401.
+  static const renewBefore = Duration(minutes: 10);
+
+  /// An ESIA session left idle for days dies; while the app is used, visit the school
+  /// page at least this often, which keeps it (and `acc_t`) alive.
+  static const renewEvery = Duration(hours: 3);
 
   static String key(DateTime monday) => weekKey(monday);
 
@@ -78,12 +94,25 @@ class Repo extends ChangeNotifier {
       if (h != null && h.isNotEmpty) client.headers.addAll(Map<String, String>.from(jsonDecode(h) as Map));
       final ua = await _secure.read(key: 'ms_ua');
       if (ua != null && ua.isNotEmpty) client.userAgent = ua;
+      final s = await _secure.read(key: 'ms_session');
+      if (s != null && s.isNotEmpty) {
+        final j = jsonDecode(s) as Map;
+        renewedAt = DateTime.tryParse('${j['renewed'] ?? ''}');
+        sessionUntil = DateTime.tryParse('${j['until'] ?? ''}');
+      }
     } catch (e) {
       Diagnostics.instance.error('сессия', e);
     }
     await _loadCache();
     _derive();
     loggedIn = client.hasAccessCookie || !store.isEmpty;
+    sessionUntil ??= jwtExpiry(client.cookies['acc_t']);
+    if (loggedIn) {
+      // Android drops cookies without an expiry when the WebView dies: put the saved
+      // login back before anything tries to use it.
+      unawaited(CookieKeeper.restore());
+      _startRenewTimer();
+    }
   }
 
   File get _cacheFile => File('${_dir!.path}/ms_store.json');
@@ -120,6 +149,90 @@ class Repo extends ChangeNotifier {
     await _secure.write(key: 'ms_cookies', value: jsonEncode(client.cookies));
     await _secure.write(key: 'ms_headers', value: jsonEncode(client.headers));
     await _secure.write(key: 'ms_ua', value: client.userAgent);
+    sessionUntil = jwtExpiry(client.cookies['acc_t']) ?? sessionUntil;
+    await _saveSessionMeta();
+  }
+
+  Future<void> _saveSessionMeta() async {
+    try {
+      await _secure.write(
+        key: 'ms_session',
+        value: jsonEncode({
+          'renewed': renewedAt?.toIso8601String(),
+          'until': sessionUntil?.toIso8601String(),
+        }),
+      );
+    } catch (e) {
+      Diagnostics.instance.error('сессия', e);
+    }
+  }
+
+  /// `acc_t` is close to (or past) its expiry.
+  bool get sessionExpiring {
+    final until = sessionUntil;
+    if (until == null) return false;
+    return until.isBefore(DateTime.now().toUtc().add(renewBefore));
+  }
+
+  /// «acc_t до 17:20 · продлена 07.12 12:05» — for the More tab, without personal data.
+  String get sessionInfo {
+    if (!loggedIn) return 'Входа нет';
+    final parts = <String>[];
+    final until = sessionUntil?.toLocal();
+    if (until != null) {
+      parts.add(until.isAfter(DateTime.now()) ? 'acc_t до ${ddmmhhmm(until)}' : 'acc_t истёк, обновляю');
+    }
+    final at = renewedAt;
+    parts.add(at == null ? 'автопродление включено' : 'продлена ${ddmmhhmm(at)}');
+    return parts.join(' · ');
+  }
+
+  void _startRenewTimer() {
+    _renew?.cancel();
+    _renew = Timer.periodic(const Duration(minutes: 30), (_) => _keepAlive());
+  }
+
+  /// Keeps the ESIA session warm while the app is used: an idle session is what logs
+  /// the user out, and every visit to the school page renews it.
+  Future<void> _keepAlive() async {
+    if (!loggedIn || busy || offline || renewing) return;
+    final last = renewedAt;
+    if (last != null && DateTime.now().difference(last) < renewEvery) return;
+    await _renewSession();
+  }
+
+  /// Silent re-login through ESIA SSO. A hiccup of the hidden WebView (slow network,
+  /// empty answer) never turns into «нужен вход»: only a real ESIA login page does.
+  Future<bool> _renewSession() async {
+    if (renewing) return false;
+    renewing = true;
+    notifyListeners();
+    try {
+      final h = await _harvest();
+      if (h.ok) {
+        sessionExpired = false;
+        notifyListeners();
+        return true;
+      }
+      if (h.loginWall) {
+        _expired();
+        notifyListeners();
+      } else {
+        Diagnostics.instance.add('Сессия не продлилась (${h.timedOut ? 'таймаут' : 'нет ответа'})');
+      }
+      return false;
+    } catch (e) {
+      if (isOfflineError(e)) {
+        offline = true;
+        notifyListeners();
+      } else {
+        Diagnostics.instance.error('продление сессии', e);
+      }
+      return false;
+    } finally {
+      renewing = false;
+      notifyListeners();
+    }
   }
 
   void _derive() {
@@ -149,9 +262,15 @@ class Repo extends ChangeNotifier {
       ..clear()
       ..addAll(cookies);
     if (ua != null && ua.isNotEmpty) client.userAgent = ua;
+    renewedAt = DateTime.now();
+    sessionUntil = jwtExpiry(cookies['acc_t']) ?? sessionUntil;
     await _persistSession();
     loggedIn = true;
     sessionExpired = false;
+    _startRenewTimer();
+    // The WebView store holds the fresh login right now: pin it and keep a copy, so a
+    // cleared WebView data or a process kill does not force another ESIA sign-in.
+    await CookieKeeper.persist();
     Diagnostics.instance.add('Вход выполнен, cookies: ${cookies.keys.join(', ')}');
     notifyListeners();
   }
@@ -196,6 +315,15 @@ class Repo extends ChangeNotifier {
     client.headers.clear();
     await _secure.delete(key: 'ms_cookies');
     await _secure.delete(key: 'ms_headers');
+    await _secure.delete(key: 'ms_ua');
+    await _secure.delete(key: 'ms_session');
+    _renew?.cancel();
+    _renew = null;
+    renewedAt = null;
+    sessionUntil = null;
+    // Wipe every portal/ESIA cookie too, otherwise the next sign-in silently reuses
+    // the previous account's session.
+    await CookieKeeper.clear();
     store = DatamartStore();
     weeks = {};
     grades = null;
@@ -265,22 +393,33 @@ class Repo extends ChangeNotifier {
       if (h.datamart == 0 && !h.loginWall) throw StateError('Госуслуги не отдали данные дневника (см. Диагностику)');
       return;
     }
+    if (!client.hasAccessCookie) {
+      // No acc_t at all: rebuild it through ESIA SSO before replaying anything.
+      final ok = await _renewSession();
+      if (!ok && !client.hasAccessCookie) throw StateError('Нет действующей сессии Госуслуг');
+    }
     try {
       await _replay();
     } on SessionExpired {
       Diagnostics.instance.add('401 — тихий повторный вход через WebView');
       final h = await _harvest();
-      if (h.signedIn) {
+      if (h.ok) {
         try {
           await _replay();
           return;
         } on SessionExpired {
           if (h.datamart > 0) return;
         }
-      } else if (h.datamart > 0) {
+      }
+      if (h.loginWall) {
+        _expired();
         return;
       }
-      _expired();
+      // The hidden WebView learned nothing (timeout, blocked page): that is a hiccup,
+      // not a dead session, so the login is kept and the next refresh retries.
+      throw StateError(h.timedOut
+          ? 'Госуслуги не ответили вовремя — обновлю при следующей попытке'
+          : 'Не удалось продлить сессию Госуслуг — проверьте связь');
     } catch (e) {
       if (isOfflineError(e)) rethrow;
       // Replay blocked (anti-bot page, 403, 5xx, schema): read what the web app itself loads.
@@ -296,8 +435,8 @@ class Repo extends ChangeNotifier {
   }
 
   void _expired() {
+    if (!sessionExpired) Diagnostics.instance.add('Нужен вход: сессия Госуслуг закончилась');
     sessionExpired = true;
-    Diagnostics.instance.add('Нужен вход: сессия Госуслуг закончилась');
   }
 
   Future<void> _replay() async {
@@ -394,33 +533,30 @@ class Repo extends ChangeNotifier {
 
   Future<HarvestResult> _harvest() async {
     if (!await client.probe()) throw const SocketException('нет сети');
+    // Put the saved login back before the hidden WebView starts: Android may have
+    // dropped the ESIA cookies together with the previous process.
+    await CookieKeeper.restore();
     final r = await runHeadlessHarvest();
     if ((r.cookies['acc_t'] ?? '').isNotEmpty) {
       client.cookies.addAll(r.cookies);
       if (r.userAgent != null) client.userAgent = r.userAgent!;
+      renewedAt = DateTime.now();
+      sessionUntil = jwtExpiry(r.cookies['acc_t']) ?? sessionUntil;
       await _persistSession();
     }
     if (r.datamart > 0) {
       lastSync = DateTime.now();
       sessionExpired = false;
     }
+    if (r.ok) {
+      sessionExpired = false;
+      _startRenewTimer();
+    }
     return r;
   }
 
   /// Silent re-login (hidden WebView, ESIA SSO). True when the session is fresh again.
-  Future<bool> reloginSilently() async {
-    try {
-      final r = await _harvest();
-      if (r.signedIn) {
-        sessionExpired = false;
-        notifyListeners();
-      }
-      return r.signedIn;
-    } catch (e) {
-      if (isOfflineError(e)) offline = true;
-      return false;
-    }
-  }
+  Future<bool> reloginSilently() => _renewSession();
 
   void _startProbe() {
     _probe ??= Timer.periodic(const Duration(seconds: 20), (_) async {
@@ -442,7 +578,15 @@ class Repo extends ChangeNotifier {
 
   /// App came back to the foreground.
   void onResume() {
-    if (loggedIn && (offline || _stale)) refreshAll();
+    if (!loggedIn) return;
+    // Extend the ESIA session in the background: right away when acc_t is nearly dead,
+    // otherwise only if it has not been renewed for a few hours.
+    if (sessionExpiring) {
+      unawaited(_renewSession());
+    } else {
+      unawaited(_keepAlive());
+    }
+    if (offline || _stale) refreshAll();
   }
 
   /// Loads the week [delta] weeks from now (0 = this week) — from the cache, refreshing when stale.
@@ -530,6 +674,8 @@ class Repo extends ChangeNotifier {
   String stateLine() => 'Состояние: вход=${loggedIn ? 'да' : 'нет'}, acc_t=${client.hasAccessCookie ? 'есть' : 'нет'}, '
       'cookies=${client.cookies.length}, доп. заголовки=${client.headers.keys.join('/')}, '
       'офлайн=${offline ? 'да' : 'нет'}, сессия истекла=${sessionExpired ? 'да' : 'нет'}, '
+      'acc_t до=${sessionUntil == null ? 'неизвестно' : ddmmhhmm(sessionUntil!.toLocal())}, '
+      'продлена=${renewedAt == null ? 'никогда' : ddmmhhmm(renewedAt!)}, '
       'обновлено=${lastSync == null ? 'никогда' : ddmmhhmm(lastSync!)}, недель=${weeks.length}, '
       'предметов с оценками=${grades?.subjects.length ?? 0}, оценок=${grades?.subjects.fold<int>(0, (a, s) => a + s.marks.length) ?? 0}, '
       'итоговых строк=${finals?.rows.length ?? 0}${finals?.forecast == true ? ' (прогноз)' : ''}, четвертей=${periods.length}, '

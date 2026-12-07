@@ -531,11 +531,18 @@ class StatusBanner extends StatelessWidget {
         if (repo.sessionExpired) {
           return MaterialBanner(
             backgroundColor: c.errorContainer,
-            content: Text('Сессия Госуслуг истекла. Показаны сохранённые данные ($updated).'),
+            content: Text(
+              'Нужен повторный вход в Госуслуги: браузерная сессия закончилась. '
+              'Данные на месте ($updated).',
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginWebView())),
                 child: const Text('Войти'),
+              ),
+              TextButton(
+                onPressed: repo.renewing ? null : repo.reloginSilently,
+                child: Text(repo.renewing ? 'Продлеваю…' : 'Продлить'),
               ),
             ],
           );
