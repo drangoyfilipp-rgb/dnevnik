@@ -299,7 +299,7 @@ Future<HarvestResult> runHeadlessHarvest({Duration timeout = const Duration(seco
       if (u != null && Bridge.isSchoolPage(u)) schoolSince ??= now;
       if (u != null && Bridge.isEsiaPage(u)) {
         esiaSince ??= now;
-        if (now.difference(esiaSince!).inSeconds >= 8) {
+        if (now.difference(esiaSince).inSeconds >= 8) {
           r.loginWall = true;
           break;
         }
@@ -310,7 +310,7 @@ Future<HarvestResult> runHeadlessHarvest({Duration timeout = const Duration(seco
       if (lastData != null && now.difference(lastData!).inSeconds >= 2) break;
       // The school page is open, so acc_t was reissued even if datamart stays silent
       // (slow network, anti-bot answer): stop instead of burning the whole timeout.
-      if (schoolSince != null && now.difference(schoolSince!).inSeconds >= 10) break;
+      if (schoolSince != null && now.difference(schoolSince).inSeconds >= 10) break;
     }
     r.cookies = await Bridge.portalCookies();
     r.timedOut = sw.elapsed >= timeout;
