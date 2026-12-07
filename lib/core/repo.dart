@@ -310,6 +310,35 @@ class Repo extends ChangeNotifier {
     }
   }
 
+  /// Сбрасывает только вход: secure storage, cookie и память клиента.
+  /// Дневник и офлайн-кэш остаются — в отличие от [logout].
+  Future<void> resetSession() async {
+    client.cookies.clear();
+    client.headers.clear();
+    for (final k in const ['ms_cookies', 'ms_headers', 'ms_ua', 'ms_session']) {
+      try {
+        await _secure.delete(key: k);
+      } catch (e) {
+        Diagnostics.instance.error('сброс сессии ($k)', e);
+      }
+    }
+    try {
+      await CookieKeeper.clear();
+    } catch (e) {
+      Diagnostics.instance.error('сброс cookie', e);
+    }
+    _renew?.cancel();
+    _renew = null;
+    renewedAt = null;
+    sessionUntil = null;
+    loggedIn = false;
+    sessionExpired = false;
+    offline = false;
+    lastError = null;
+    _stopProbe();
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     client.cookies.clear();
     client.headers.clear();
@@ -353,8 +382,16 @@ class Repo extends ChangeNotifier {
 
   // ───────────────────────── sync ─────────────────────────
 
-  Future<void> refreshAll() {
+  Future<void> refreshAll({bool retryFailed = false}) {
     if (!loggedIn) return Future.value();
+    if (retryFailed) {
+      // Ручное обновление должно давать второй шанс оценкам, которые сервер
+      // однажды не отдал: иначе они заблокированы до переустановки.
+      store.failedProbes.removeWhere((k, _) =>
+          k.startsWith('student_marks|') ||
+          k.startsWith('student_lessons|') ||
+          k.startsWith('student_homeworks_materials|'));
+    }
     return _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
   }
 
@@ -507,7 +544,11 @@ class Repo extends ChangeNotifier {
       final iid = model.idFor(mon);
       for (final t in kWeeklyObjTypes) {
         if (store.entries.containsKey(DatamartStore.keyOf(t, sid, iid))) continue;
-        if (store.failedProbes.containsKey('$t|$iid')) continue;
+        final failedAt = DateTime.tryParse(store.failedProbes['$t|$iid'] ?? '');
+        // Неудачный запрос повторяем через 12 часов, а не «никогда».
+        if (failedAt != null && DateTime.now().difference(failedAt) < const Duration(hours: 12)) {
+          continue;
+        }
         items.add({'interval_id': iid, 'obj_type': t, 'student_id': sid, 'hash': null});
       }
       if (items.length >= max * kWeeklyObjTypes.length) break;

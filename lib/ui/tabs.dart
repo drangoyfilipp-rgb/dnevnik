@@ -124,7 +124,7 @@ class FeedTab extends StatelessWidget {
 
         children.add(const SizedBox(height: 28));
         return RefreshIndicator(
-          onRefresh: repo.refreshAll,
+          onRefresh: () => repo.refreshAll(retryFailed: true),
           child: SelectionArea(
             child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: children),
           ),
@@ -192,6 +192,10 @@ class _HeroCard extends StatelessWidget {
                       color: white, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
             ),
             const Spacer(),
+            if (onOpenSchedule != null)
+              Text('Расписание',
+                  style: t.labelSmall?.copyWith(color: white.withValues(alpha: 0.85), fontWeight: FontWeight.w600)),
+            const SizedBox(width: 4),
             Icon(Icons.arrow_forward_rounded, size: 18, color: white.withValues(alpha: 0.8)),
           ]),
           const SizedBox(height: 12),
@@ -583,7 +587,7 @@ class _HomeworkTabState extends State<HomeworkTab> {
             ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: repo.refreshAll,
+              onRefresh: () => repo.refreshAll(retryFailed: true),
               child: SelectionArea(
                 child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
                   if (items.isEmpty)
@@ -619,6 +623,15 @@ class _GradesTabState extends State<GradesTab> {
   int? _finalCol;
   final repo = Services.I.repo;
   final settings = Services.I.settings;
+
+  @override
+  void initState() {
+    super.initState();
+    // Оценки могли не загрузиться при старте; вкладка сама пробует ещё раз.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (repo.loggedIn && repo.grades == null && !repo.busy) repo.refreshAll();
+    });
+  }
 
   StudyPeriod? _period() {
     final ps = repo.periods;
@@ -746,7 +759,12 @@ class _GradesTabState extends State<GradesTab> {
                 : 'Оценок пока нет. Если в официальном приложении они есть — отправьте «Ещё → Диагностика → Экспорт».'),
         action: repo.busy || repo.offline
             ? null
-            : FilledButton.tonal(onPressed: repo.refreshAll, child: const Text('Обновить')),
+            : (period != null && (repo.grades?.subjects.isNotEmpty ?? false))
+                ? FilledButton.tonal(
+                    onPressed: () => setState(() => _periodId = ''),
+                    child: const Text('Показать за год'))
+                : FilledButton.tonal(
+                    onPressed: () => repo.refreshAll(retryFailed: true), child: const Text('Обновить')),
       ));
     } else if (settings.gradesByDate) {
       allMarks.sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
@@ -782,7 +800,18 @@ class _GradesTabState extends State<GradesTab> {
             padding: const EdgeInsets.fromLTRB(16, 12, 6, 14),
             onTap: () => Navigator.push(
                 context, MaterialPageRoute(builder: (_) => SubjectMarksScreen(subject: s, period: periodText))),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                width: 3,
+                margin: const EdgeInsets.only(right: 12, top: 2, bottom: 2),
+                decoration: BoxDecoration(
+                  color: subjectColor(context, s.subject).withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(
                   child: Text(s.subject, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
@@ -808,14 +837,17 @@ class _GradesTabState extends State<GradesTab> {
                 padding: const EdgeInsets.only(right: 10),
                 child: Wrap(spacing: 7, runSpacing: 7, children: s.marks.map((m) => MarkChip(mark: m)).toList()),
               ),
+              ]),
+              ),
             ]),
+            ),
           ),
         ));
       }
     }
     children.add(const SizedBox(height: 24));
     return RefreshIndicator(
-      onRefresh: repo.refreshAll,
+      onRefresh: () => repo.refreshAll(retryFailed: true),
       child: SelectionArea(
         child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: children),
       ),
@@ -828,7 +860,7 @@ class _GradesTabState extends State<GradesTab> {
     final c = Theme.of(context).colorScheme;
     if (f == null || f.rows.isEmpty || f.headers.isEmpty) {
       return RefreshIndicator(
-        onRefresh: repo.refreshAll,
+        onRefresh: () => repo.refreshAll(retryFailed: true),
         child: ListView(children: [
           EmptyState(
             icon: Icons.emoji_events_rounded,
@@ -846,7 +878,7 @@ class _GradesTabState extends State<GradesTab> {
     }
     final rows = f.rows.where((r) => col! < r.values.length && r.values[col].isNotEmpty).toList();
     return RefreshIndicator(
-      onRefresh: repo.refreshAll,
+      onRefresh: () => repo.refreshAll(retryFailed: true),
       child: SelectionArea(
         child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),

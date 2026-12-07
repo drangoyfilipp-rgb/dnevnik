@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../core/bridge.dart';
 import '../core/diagnostics.dart';
 import '../core/myschool.dart';
+import '../core/web_session.dart';
 import '../services.dart';
 import 'diagnostics_screen.dart';
 
@@ -235,8 +236,8 @@ class _LoginWebViewState extends State<LoginWebView> {
   }
 
   Future<void> _wipeCookies() async {
-    await CookieManager.instance().deleteAllCookies();
-    await CookieKeeper.clear();
+    await clearWebSession(Services.I.repo);
+    await InAppWebViewController.clearAllCache();
   }
 
   /// «Начать заново»: drop the stale session and open the school page again.

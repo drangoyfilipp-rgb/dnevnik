@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-import '../core/bridge.dart';
 import '../core/settings.dart';
 import '../core/updater.dart';
+import '../core/web_session.dart';
 import '../services.dart';
 import 'diagnostics_screen.dart';
 import 'file_actions.dart';
@@ -157,7 +156,11 @@ class MoreTab extends StatelessWidget {
             () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginWebView(cleanStart: true)))),
       ]),
       const SizedBox(height: 12),
-      AppCard(
+      ListenableBuilder(
+        listenable: repo,
+        builder: (context, _) => !repo.loggedIn
+            ? const SizedBox.shrink()
+            : AppCard(
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: ListTile(
           leading: SoftIcon(Icons.logout_rounded, color: c.error),
@@ -179,12 +182,12 @@ class MoreTab extends StatelessWidget {
               ),
             );
             if (ok == true) {
-              await CookieManager.instance().deleteAllCookies();
-              await CookieKeeper.clear();
+              await clearWebSession(repo);
               await repo.logout();
             }
           },
         ),
+      ),
       ),
       const SizedBox(height: 16),
       Center(

@@ -25,6 +25,18 @@ DateTime today() {
 
 bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
+/// Идёт ли урок сейчас по строке «08:00-08:45» (пустая строка — не идёт).
+bool lessonIsNow(String time) {
+  final m = RegExp(r'(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})').firstMatch(time);
+  if (m == null) return false;
+  int mins(String h, String mm) => int.parse(h) * 60 + int.parse(mm);
+  final start = mins(m[1]!, m[2]!);
+  final end = mins(m[3]!, m[4]!);
+  final n = DateTime.now();
+  final cur = n.hour * 60 + n.minute;
+  return cur >= start && cur < end;
+}
+
 String weekRange(DateTime monday) {
   final end = monday.add(const Duration(days: 6));
   return end.month == monday.month
@@ -371,6 +383,11 @@ class LessonCard extends StatelessWidget {
                     child: Text(lesson.subject,
                         style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis),
                   ),
+                  if (lessonIsNow(lesson.time))
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: SmallTag('сейчас', color: AppPalette.of(context).success),
+                    ),
                   if (lesson.marks.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(left: 6),
