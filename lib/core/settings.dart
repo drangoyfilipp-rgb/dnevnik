@@ -10,6 +10,11 @@ extension AppTabInfo on AppTab {
         AppTab.homework => 'Задания',
         AppTab.grades => 'Оценки',
       };
+  /// Short label for the bottom bar: «Расписание» переносится в две строки.
+  String get navTitle => switch (this) {
+        AppTab.schedule => 'Уроки',
+        _ => title,
+      };
   IconData get icon => switch (this) {
         AppTab.feed => Icons.dynamic_feed_outlined,
         AppTab.schedule => Icons.calendar_today_outlined,

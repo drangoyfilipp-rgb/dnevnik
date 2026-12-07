@@ -117,7 +117,7 @@ class _HomeShellState extends State<HomeShell> {
                   selectedIcon: tab == AppTab.homework && hwCount > 0
                       ? Badge.count(count: hwCount, child: Icon(tab.selectedIcon))
                       : Icon(tab.selectedIcon),
-                  label: tab.title,
+                  label: tab.navTitle,
                 ),
               const NavigationDestination(icon: Icon(Icons.more_horiz_rounded), label: 'Ещё'),
             ],

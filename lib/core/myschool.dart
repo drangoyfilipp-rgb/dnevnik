@@ -1225,12 +1225,19 @@ double? weightedAverage(Iterable<Mark> marks) {
 /// Mark a weighted average rounds to (x.5 rounds up).
 String roundedMark(double avg) => (avg + 0.5 + 1e-9).floor().clamp(1, 5).toString();
 
-/// Marks of [period]: by period id when the marks carry one, else by date.
-List<Mark> marksInPeriod(List<Mark> marks, StudyPeriod period) => marks
-    .where((m) => m.periodId.isNotEmpty && period.id.isNotEmpty
-        ? m.periodId == period.id
-        : (m.date != null && period.contains(m.date!)))
-    .toList();
+/// Marks of [period]: by period id when the marks carry a known one, else by date.
+///
+/// `period_id` в `student_marks` и id четвертей из `student_classes` приходят из
+/// разных справочников и часто не совпадают, поэтому незнакомый id не отбрасывает
+/// оценку — тогда четверть определяется по дате оценки.
+List<Mark> marksInPeriod(List<Mark> marks, StudyPeriod period, {Iterable<StudyPeriod> all = const []}) {
+  final known = {for (final p in all) if (p.id.isNotEmpty) p.id};
+  return marks
+      .where((m) => m.periodId.isNotEmpty && known.contains(m.periodId)
+          ? m.periodId == period.id
+          : (m.date != null && period.contains(m.date!)))
+      .toList();
+}
 
 /// «Прогноз» like the official app when the portal has no final marks yet:
 /// rounded weighted average per started period and for the year.
@@ -1243,7 +1250,7 @@ FinalsTable? buildForecast(List<SubjectMarks> subjects, List<StudyPeriod> period
   for (final s in subjects) {
     final values = <String>[], notes = <String>[];
     for (final p in started) {
-      final a = weightedAverage(marksInPeriod(s.marks, p));
+      final a = weightedAverage(marksInPeriod(s.marks, p, all: periods));
       values.add(a == null ? '' : roundedMark(a));
       notes.add(a == null ? '' : a.toStringAsFixed(2));
     }

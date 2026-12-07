@@ -112,6 +112,26 @@ void main() {
       expect(marksInPeriod(rus.marks, p2).map((m) => m.value).toList(), ['4', '5']);
     });
 
+    test('marks: чужой period_id не теряет оценку — четверть решает дата', () {
+      final p1 = StudyPeriod(id: 'cls-p1', label: '1 четверть', start: DateTime(2026, 9, 1), end: DateTime(2026, 11, 4));
+      final p2 = StudyPeriod(id: 'cls-p2', label: '2 четверть', start: DateTime(2026, 11, 5), end: DateTime(2026, 12, 30));
+      const foreign = 'datamart-period-77';
+      final inside = const Mark(value: '5', subject: 'Русский язык', date: null, periodId: foreign);
+      final dated = Mark(value: '4', subject: 'Русский язык', date: DateTime(2026, 11, 17), periodId: foreign);
+      final oldByDate = Mark(value: '3', subject: 'Русский язык', date: DateTime(2026, 10, 2), periodId: foreign);
+
+      expect(marksInPeriod([inside, dated], p2, all: [p1, p2]).map((m) => m.value).toList(), ['4']);
+      expect(marksInPeriod([oldByDate], p2, all: [p1, p2]), isEmpty,
+          reason: 'чужая дата всё равно не попадает во 2 четверть');
+      expect(marksInPeriod([inside], p2, all: [p1, p2]), isEmpty,
+          reason: 'без даты и с чужим id оценку не угадываем');
+
+      final own = Mark(value: '5', subject: 'Русский язык', date: DateTime(2026, 10, 2), periodId: 'cls-p2');
+      expect(marksInPeriod([own], p2, all: [p1, p2]).single.value, '5',
+          reason: 'известный id важнее даты: перенос оценки в чужую четверть');
+      expect(marksInPeriod([own], p1, all: [p1, p2]), isEmpty);
+    });
+
     test('no official finals → forecast per started period and year', () {
       final d = buildDiary(store0(), now: DateTime(2026, 11, 17));
       final f = d.finals!;

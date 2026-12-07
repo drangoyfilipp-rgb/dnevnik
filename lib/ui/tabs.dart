@@ -648,7 +648,8 @@ class _GradesTabState extends State<GradesTab> {
     if (p == null) return all;
     return [
       for (final s in all)
-        if (marksInPeriod(s.marks, p).isNotEmpty) SubjectMarks(subject: s.subject, marks: marksInPeriod(s.marks, p)),
+        if (marksInPeriod(s.marks, p, all: repo.periods).isNotEmpty)
+          SubjectMarks(subject: s.subject, marks: marksInPeriod(s.marks, p, all: repo.periods)),
     ];
   }
 
