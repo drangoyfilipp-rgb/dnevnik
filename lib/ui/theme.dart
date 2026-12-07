@@ -45,6 +45,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   }
 
   /// Tint for a mark: 5 green, 4 blue, 3 amber, below 3 red, non-numeric muted.
+  /// Текст поверх градиента [hero]: белый на тёмном, почти чёрный на светлом.
+  Color get onHero => hero.first.computeLuminance() > 0.45 ? Colors.black87 : Colors.white;
+
   Color forMark(int? n) {
     if (n == null) return muted;
     if (n >= 4.5) return mark5;

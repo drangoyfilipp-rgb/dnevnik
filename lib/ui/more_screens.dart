@@ -24,6 +24,7 @@ class MoreTab extends StatelessWidget {
     final repo = Services.I.repo;
     final t = Theme.of(context).textTheme;
     final c = Theme.of(context).colorScheme;
+    final heroFg = AppPalette.of(context).onHero;
 
     Widget menu(List<Widget> children) {
       final items = <Widget>[];
@@ -58,23 +59,23 @@ class MoreTab extends StatelessWidget {
                   width: 46,
                   height: 46,
                   decoration: BoxDecoration(
-                    color: expired ? c.error.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.2),
+                    color: expired ? c.error.withValues(alpha: 0.15) : heroFg.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Icon(expired ? Icons.lock_clock_rounded : Icons.verified_user_rounded,
-                      color: expired ? c.error : Colors.white, size: 23),
+                      color: expired ? c.error : heroFg, size: 23),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Госуслуги',
                         style: t.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800, color: expired ? c.onErrorContainer : Colors.white)),
+                            fontWeight: FontWeight.w800, color: expired ? c.onErrorContainer : heroFg)),
                     Text(repo.sessionInfo,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: t.bodySmall?.copyWith(
-                            color: expired ? c.onErrorContainer : Colors.white.withValues(alpha: 0.92))),
+                            color: expired ? c.onErrorContainer : heroFg.withValues(alpha: 0.92))),
                   ]),
                 ),
               ]),
@@ -97,7 +98,7 @@ class MoreTab extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    style: TextButton.styleFrom(foregroundColor: heroFg),
                     onPressed: repo.renewing
                         ? null
                         : () async {

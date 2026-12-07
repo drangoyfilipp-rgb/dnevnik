@@ -145,7 +145,7 @@ class _HeroCard extends StatelessWidget {
     final nums = marks.map((m) => m.numeric).whereType<double>().toList();
     final avg = nums.isEmpty ? null : nums.reduce((a, b) => a + b) / nums.length;
     final next = lessons.where((l) => l.time.isNotEmpty || l.subject.isNotEmpty).firstOrNull;
-    final white = Colors.white;
+    final white = palette.onHero;
 
     return AppCard(
       border: false,
