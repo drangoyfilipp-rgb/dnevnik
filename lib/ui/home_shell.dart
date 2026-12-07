@@ -34,8 +34,8 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  Widget _tab(AppTab t) => switch (t) {
-        AppTab.feed => const FeedTab(),
+  Widget _tab(BuildContext context, AppTab t) => switch (t) {
+        AppTab.feed => FeedTab(onOpen: (i) => setState(() => _index = i)),
         AppTab.schedule => const ScheduleTab(),
         AppTab.homework => const HomeworkTab(),
         AppTab.grades => const GradesTab(),
@@ -43,16 +43,36 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: s.settings,
+      listenable: Listenable.merge([s.settings, s.repo]),
       builder: (context, _) {
         final tabs = s.settings.visibleTabs;
         final count = tabs.length + 1;
         if (_index >= count) _index = 0;
         final isMore = _index == tabs.length;
+        final title = isMore ? 'Ещё' : tabs[_index].title;
+        final hwCount = s.repo.allDays()
+            .where((d) => !d.date.isBefore(today()))
+            .expand((d) => d.lessons)
+            .where((l) => l.hasHomework)
+            .length;
+
         return Scaffold(
           appBar: AppBar(
-            title: Text(isMore ? 'Ещё' : tabs[_index].title),
+            titleSpacing: 20,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  isMore ? 'Настройки и данные' : 'Дневник · Моя школа',
+                  style: t.labelSmall?.copyWith(color: c.onSurfaceVariant),
+                ),
+              ],
+            ),
             actions: [
               if (!isMore)
                 ListenableBuilder(
@@ -61,7 +81,15 @@ class _HomeShellState extends State<HomeShell> {
                       ? const Padding(
                           padding: EdgeInsets.all(16),
                           child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
-                      : IconButton(onPressed: s.repo.refreshAll, icon: const Icon(Icons.refresh), tooltip: 'Обновить'),
+                      : IconButton(
+                          onPressed: s.repo.refreshAll,
+                          icon: const Icon(Icons.refresh_rounded),
+                          tooltip: 'Обновить'),
+                ),
+              if (isMore)
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: Icon(Icons.menu_rounded, color: c.onSurfaceVariant),
                 ),
             ],
           ),
@@ -69,7 +97,7 @@ class _HomeShellState extends State<HomeShell> {
             const StatusBanner(),
             Expanded(
               child: IndexedStack(index: _index, children: [
-                for (final t in tabs) _tab(t),
+                for (final tab in tabs) _tab(context, tab),
                 const MoreTab(),
               ]),
             ),
@@ -81,8 +109,17 @@ class _HomeShellState extends State<HomeShell> {
                 : NavigationDestinationLabelBehavior.alwaysShow,
             onDestinationSelected: (i) => setState(() => _index = i),
             destinations: [
-              for (final t in tabs) NavigationDestination(icon: Icon(t.icon), selectedIcon: Icon(t.selectedIcon), label: t.title),
-              const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Ещё'),
+              for (final tab in tabs)
+                NavigationDestination(
+                  icon: tab == AppTab.homework && hwCount > 0
+                      ? Badge.count(count: hwCount, child: Icon(tab.icon))
+                      : Icon(tab.icon),
+                  selectedIcon: tab == AppTab.homework && hwCount > 0
+                      ? Badge.count(count: hwCount, child: Icon(tab.selectedIcon))
+                      : Icon(tab.selectedIcon),
+                  label: tab.title,
+                ),
+              const NavigationDestination(icon: Icon(Icons.more_horiz_rounded), label: 'Ещё'),
             ],
           ),
         );

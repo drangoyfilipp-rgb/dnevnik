@@ -6,6 +6,8 @@ import 'package:dnevnik/core/repo.dart';
 import 'package:dnevnik/core/settings.dart';
 import 'package:dnevnik/core/updater.dart';
 import 'package:dnevnik/services.dart';
+import 'package:dnevnik/ui/login_screen.dart';
+import 'package:dnevnik/ui/more_screens.dart';
 import 'package:dnevnik/ui/tabs.dart';
 import 'package:dnevnik/ui/widgets.dart';
 import 'package:flutter/material.dart';
@@ -89,5 +91,38 @@ void main() {
     await pump(t, const FeedTab());
     expect(t.takeException(), isNull);
     expect(find.text('Новые оценки'), findsOneWidget);
+  });
+
+  testWidgets('every tab fits a 320 dp phone without overflow', (t) async {
+    t.view.physicalSize = const Size(640, 1280);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    for (final w in const <Widget>[
+      FeedTab(),
+      ScheduleTab(),
+      HomeworkTab(),
+      GradesTab(),
+      MoreTab(),
+      SettingsScreen(),
+    ]) {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: w)));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(t.takeException(), isNull);
+    }
+  });
+
+  testWidgets('login intro offers a clean restart after the ЕСИА wall', (t) async {
+    repo.sessionExpired = true;
+    await t.pumpWidget(const MaterialApp(home: LoginIntro()));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(t.takeException(), isNull);
+    expect(find.text('Сессия Госуслуг закончилась'), findsOneWidget);
+    expect(find.text('Начать заново'), findsOneWidget);
+
+    repo.sessionExpired = false;
+    await t.pumpWidget(const MaterialApp(home: LoginIntro()));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Войти через Госуслуги'), findsOneWidget);
+    expect(find.text('Начать заново'), findsNothing);
   });
 }

@@ -5,6 +5,7 @@ import 'services.dart';
 import 'ui/home_shell.dart';
 import 'ui/lock_screens.dart';
 import 'ui/login_screen.dart';
+import 'ui/theme.dart';
 
 /// Wallpaper accent colour (Material You) from the platform, Android 12+.
 Color? systemAccent;
@@ -22,12 +23,7 @@ Future<void> main() async {
 class DnevnikApp extends StatelessWidget {
   const DnevnikApp({super.key});
 
-  ThemeData _theme(ColorScheme scheme, bool compact) => ThemeData(
-        colorScheme: scheme,
-        useMaterial3: true,
-        visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
-        listTileTheme: ListTileThemeData(dense: compact),
-      );
+  ThemeData _theme(ColorScheme scheme, bool compact) => buildAppTheme(scheme, compact: compact);
 
   @override
   Widget build(BuildContext context) {

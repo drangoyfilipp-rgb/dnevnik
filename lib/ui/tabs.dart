@@ -5,22 +5,18 @@ import '../core/myschool.dart';
 import '../core/share_format.dart';
 import '../services.dart';
 import 'file_actions.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 String _periodRange(StudyPeriod p) => '${dayMonth(p.start)} — ${dayMonth(p.end)}';
 
-Widget _sectionTitle(BuildContext context, String text, {Widget? trailing}) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 4, 4),
-      child: Row(children: [
-        Expanded(child: Text(text, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-        ?trailing,
-      ]),
-    );
-
 // ───────────────────────── Лента ─────────────────────────
 
 class FeedTab extends StatelessWidget {
-  const FeedTab({super.key});
+  const FeedTab({super.key, this.onOpen});
+
+  /// Optional section switch: 1 = расписание, 2 = задания, 3 = оценки.
+  final ValueChanged<int>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -32,87 +28,213 @@ class FeedTab extends StatelessWidget {
         final now = today();
         final todayDay = days.where((d) => sameDay(d.date, now) && d.lessons.any((l) => l.isLesson)).firstOrNull;
         final nextDay = days.where((d) => d.date.isAfter(now) && d.lessons.any((l) => l.isLesson)).firstOrNull;
-        final upcoming = days.where((d) => d.date.isAfter(now) && d.lessons.any((l) => l.hasHomework)).take(3).toList();
+        final upcoming = days.where((d) => !d.date.isBefore(now) && d.lessons.any((l) => l.hasHomework)).take(3).toList();
         final marks = repo.recentMarks(days: 10);
         final children = <Widget>[];
 
-        Widget dayCard(Day d) => Card(
-              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              elevation: 0,
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(children: [
-                  for (final l in d.lessons.where((l) => l.isLesson))
-                    ListTile(
-                      dense: true,
-                      visualDensity: VisualDensity.compact,
-                      leading: LessonNumber(l.number),
-                      title: Row(children: [
-                        Flexible(child: Text(l.subject, style: const TextStyle(fontWeight: FontWeight.w600))),
-                        if (l.hasHomework) ...[const SizedBox(width: 6), const SmallTag('ДЗ')],
-                      ]),
-                      subtitle: Text([if (l.time.isNotEmpty) l.time, if (l.room.isNotEmpty) 'каб. ${l.room}'].join(' · ')),
-                      trailing: l.marks.isEmpty
-                          ? null
-                          : Wrap(spacing: 4, children: l.marks.map((m) => MarkChip(mark: m, size: 28)).toList()),
-                      onTap: () => showLessonSheet(context, l, d.date),
-                    ),
-                ]),
-              ),
-            );
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: _HeroCard(
+            date: now,
+            day: todayDay,
+            marks: marks,
+            onOpenSchedule: onOpen == null ? null : () => onOpen!(1),
+          ),
+        ));
 
-        if (todayDay != null) {
-          children.add(DayHeader(day: todayDay, label: 'Сегодня, ${dayMonth(now)}'));
-          children.add(dayCard(todayDay));
-        } else {
-          children.add(_sectionTitle(context, 'Сегодня, ${dayMonth(now)}'));
-          children.add(Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Text(days.isEmpty
-                ? (repo.busy ? 'Загружаю дневник…' : 'Данных пока нет — потяните вниз, чтобы обновить')
-                : 'Уроков нет'),
+        if (days.isEmpty) {
+          children.add(EmptyState(
+            icon: repo.offline ? Icons.cloud_off_rounded : Icons.wifi_tethering_rounded,
+            text: repo.busy ? 'Загружаю дневник…' : 'Данных пока нет — потяните вниз, чтобы обновить',
           ));
         }
-        if (nextDay != null && (todayDay == null || DateTime.now().hour >= 14)) {
-          children.add(DayHeader(day: nextDay));
-          children.add(dayCard(nextDay));
+
+        if (todayDay != null) {
+          children.add(const SectionTitle('Сегодня', padding: EdgeInsets.fromLTRB(20, 18, 20, 8)));
+          for (final l in todayDay.lessons.where((l) => l.isLesson)) {
+            children.add(Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: LessonCard(lesson: l, date: todayDay.date, showHomework: false),
+            ));
+          }
         }
+
         if (marks.isNotEmpty) {
-          children.add(_sectionTitle(context, 'Новые оценки'));
-          children.add(Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            elevation: 0,
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
+          children.add(SectionTitle(
+            'Новые оценки',
+            padding: const EdgeInsets.fromLTRB(20, 20, 12, 4),
+            action: onOpen == null
+                ? null
+                : TextButton(onPressed: () => onOpen!(3), child: const Text('Все')),
+          ));
+          children.add(Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: AppCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(children: [
+                for (final m in marks.take(5))
+                  ListTile(
+                    dense: true,
+                    leading: MarkChip(mark: m, size: 30),
+                    title: Text(m.subject.isEmpty ? '—' : m.subject,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: m.comment.isEmpty ? null : Text(m.comment, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: m.date == null ? null : Text(dayMonth(m.date!), style: Theme.of(context).textTheme.bodySmall),
+                  ),
+              ]),
+            ),
+          ));
+        }
+
+        if (upcoming.isNotEmpty) {
+          children.add(const SectionTitle('Задано', padding: EdgeInsets.fromLTRB(20, 20, 20, 4)));
+          for (final d in upcoming) {
+            children.add(Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(children: [
+                DayHeader(day: d, homeworkOnly: true, label: dayLong(d.date)),
+                for (final l in d.lessons.where((l) => l.hasHomework)) HomeworkCard(lesson: l, date: d.date),
+              ]),
+            ));
+          }
+        } else if (days.isNotEmpty && !repo.busy) {
+          children.add(EmptyState(
+            icon: Icons.task_alt_rounded,
+            text: 'Ближайших заданий нет',
+          ));
+        }
+
+        if (nextDay != null && todayDay == null) {
+          children.add(const SectionTitle('Дальше', padding: EdgeInsets.fromLTRB(20, 4, 20, 4)));
+          children.add(Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(children: [
-              for (final m in marks.take(10))
-                ListTile(
-                  dense: true,
-                  leading: MarkChip(mark: m, size: 30),
-                  title: Text(m.subject.isEmpty ? '—' : m.subject, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: m.comment.isEmpty ? null : Text(m.comment, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: m.date == null ? null : Text(dayMonth(m.date!), style: Theme.of(context).textTheme.bodySmall),
-                ),
+              DayHeader(day: nextDay),
+              for (final l in nextDay.lessons) LessonCard(lesson: l, date: nextDay.date),
             ]),
           ));
         }
-        children.add(_sectionTitle(context, 'Задано'));
-        if (upcoming.isEmpty) {
-          children.add(const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('Ближайших заданий нет')));
-        }
-        for (final d in upcoming) {
-          children.add(DayHeader(day: d, homeworkOnly: true));
-          for (final l in d.lessons.where((l) => l.hasHomework)) {
-            children.add(HomeworkCard(lesson: l, date: d.date));
-          }
-        }
-        children.add(const SizedBox(height: 24));
+
+        children.add(const SizedBox(height: 28));
         return RefreshIndicator(
           onRefresh: repo.refreshAll,
-          child: SelectionArea(child: ListView(children: children)),
+          child: SelectionArea(
+            child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: children),
+          ),
         );
       },
     );
+  }
+}
+
+/// Gradient summary card: date, lesson/homework counts and the next lesson.
+class _HeroCard extends StatelessWidget {
+  const _HeroCard({required this.date, required this.day, required this.marks, this.onOpenSchedule});
+
+  final DateTime date;
+  final Day? day;
+  final List<Mark> marks;
+  final VoidCallback? onOpenSchedule;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final t = Theme.of(context).textTheme;
+    final lessons = day?.lessons.where((l) => l.isLesson).toList() ?? const <Lesson>[];
+    final homework = lessons.where((l) => l.hasHomework).length;
+    final nums = marks.map((m) => m.numeric).whereType<double>().toList();
+    final avg = nums.isEmpty ? null : nums.reduce((a, b) => a + b) / nums.length;
+    final next = lessons.where((l) => l.time.isNotEmpty || l.subject.isNotEmpty).firstOrNull;
+    final white = Colors.white;
+
+    return AppCard(
+      border: false,
+      padding: const EdgeInsets.all(18),
+      gradient: palette.hero,
+      onTap: onOpenSchedule,
+      child: Stack(children: [
+        Positioned(
+          right: -28,
+          top: -34,
+          child: IgnorePointer(
+            child: Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(color: white.withValues(alpha: 0.10), shape: BoxShape.circle),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 28,
+          bottom: -46,
+          child: IgnorePointer(
+            child: Container(
+              width: 90,
+              height: 90,
+              decoration: BoxDecoration(color: white.withValues(alpha: 0.07), shape: BoxShape.circle),
+            ),
+          ),
+        ),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(color: white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
+              child: Text('СЕГОДНЯ',
+                  style: t.labelSmall?.copyWith(
+                      color: white, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+            ),
+            const Spacer(),
+            Icon(Icons.arrow_forward_rounded, size: 18, color: white.withValues(alpha: 0.8)),
+          ]),
+          const SizedBox(height: 12),
+          Text(dayLong(date),
+              style: t.headlineSmall?.copyWith(color: white, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(
+            lessons.isEmpty
+                ? 'Уроков сегодня нет — можно выдохнуть'
+                : '${lessons.length} ${_plural(lessons.length, 'урок', 'урока', 'уроков')} · '
+                    '$homework ${_plural(homework, 'задание', 'задания', 'заданий')}',
+            style: t.bodyMedium?.copyWith(color: white.withValues(alpha: 0.92)),
+          ),
+          if (next != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(color: white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                Icon(Icons.schedule_rounded, size: 16, color: white.withValues(alpha: 0.9)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    next.isLesson ? '${next.number} урок · ${next.subject}' : next.subject,
+                    style: t.bodySmall?.copyWith(color: white, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (avg != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: white, borderRadius: BorderRadius.circular(8)),
+                    child: Text('ср. ${fmtAvg(avg)}',
+                        style: t.labelSmall?.copyWith(
+                            color: palette.hero.first, fontWeight: FontWeight.w800)),
+                  ),
+              ]),
+            ),
+          ],
+        ]),
+      ]),
+    );
+  }
+
+  static String _plural(int n, String one, String few, String many) {
+    final m10 = n % 10, m100 = n % 100;
+    if (m10 == 1 && m100 != 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
   }
 }
 
@@ -151,8 +273,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
   void _step(int days) {
     var d = _selected.add(Duration(days: days));
     if (d.weekday == DateTime.sunday) d = d.add(Duration(days: days > 0 ? 1 : -1));
-    final monday = mondayOfNow().add(Duration(days: 7 * _delta));
-    final newDelta = _delta + (d.difference(monday).inDays / 7).floor();
+    final newDelta = (d.difference(mondayOfNow()).inDays / 7).floor();
     setState(() {
       _selected = d;
       if (newDelta != _delta) {
@@ -173,15 +294,19 @@ class _ScheduleTabState extends State<ScheduleTab> {
         final c = Theme.of(context).colorScheme;
         final t = Theme.of(context).textTheme;
         final lessons = day?.lessons ?? const <Lesson>[];
+        final hw = lessons.where((l) => l.hasHomework).length;
         final showTimeHint = lessons.isNotEmpty &&
             lessons.where((l) => l.isLesson).every((l) => l.time.isEmpty) &&
             Services.I.settings.bells.isEmpty;
+
         return Column(children: [
-          WeekNav(delta: _delta, onChanged: _setWeek),
-          SizedBox(
-            height: 70,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: WeekNav(delta: _delta, onChanged: _setWeek),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: List.generate(6, (i) {
                 final d = monday.add(Duration(days: i));
                 final sel = sameDay(d, _selected);
@@ -189,38 +314,62 @@ class _ScheduleTabState extends State<ScheduleTab> {
                 final dd = week?.days.where((x) => sameDay(x.date, d)).firstOrNull;
                 final hasHw = dd?.lessons.any((l) => l.hasHomework) ?? false;
                 final hasMarks = dd?.lessons.any((l) => l.marks.isNotEmpty) ?? false;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: () => setState(() => _selected = d),
-                  child: Container(
-                    width: 50,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: BoxDecoration(
-                      color: sel ? c.primary : (isToday ? c.primaryContainer : null),
-                      borderRadius: BorderRadius.circular(18),
+                return Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => setState(() => _selected = d),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: sel
+                              ? c.primary
+                              : isToday
+                                  ? c.primary.withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          border: isToday && !sel
+                              ? Border.all(color: c.primary.withValues(alpha: 0.35))
+                              : null,
+                        ),
+                        child: Column(children: [
+                          Text(weekdaysShort[i],
+                              style: t.labelSmall?.copyWith(
+                                color: sel ? c.onPrimary : c.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              )),
+                          const SizedBox(height: 2),
+                          Text('${d.day}',
+                              style: t.titleMedium?.copyWith(
+                                color: sel ? c.onPrimary : c.onSurface,
+                                fontWeight: FontWeight.w800,
+                              )),
+                          SizedBox(
+                            height: 8,
+                            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                              for (final on in [hasHw, hasMarks])
+                                if (on)
+                                  Container(
+                                    width: 4.5,
+                                    height: 4.5,
+                                    margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: sel ? c.onPrimary : (hasMarks ? c.tertiary : c.primary),
+                                    ),
+                                  ),
+                            ]),
+                          ),
+                        ]),
+                      ),
                     ),
-                    child: Column(children: [
-                      Text(weekdaysShort[i],
-                          style: t.labelSmall?.copyWith(color: sel ? c.onPrimary : c.onSurfaceVariant)),
-                      Text('${d.day}',
-                          style: t.titleMedium?.copyWith(color: sel ? c.onPrimary : null, fontWeight: FontWeight.w700)),
-                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        for (final on in [hasHw, hasMarks])
-                          if (on)
-                            Container(
-                              width: 5,
-                              height: 5,
-                              margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                              decoration: BoxDecoration(shape: BoxShape.circle, color: sel ? c.onPrimary : c.primary),
-                            ),
-                      ]),
-                    ]),
                   ),
                 );
               }),
             ),
           ),
-          const Divider(height: 1),
           Expanded(
             child: GestureDetector(
               onHorizontalDragEnd: (e) {
@@ -231,43 +380,66 @@ class _ScheduleTabState extends State<ScheduleTab> {
               child: RefreshIndicator(
                 onRefresh: () => repo.loadWeek(_delta, force: true),
                 child: SelectionArea(
-                  child: ListView(children: [
+                  child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
                     if (week == null)
                       EmptyState(
-                        icon: repo.offline ? Icons.cloud_off : Icons.cloud_download_outlined,
+                        icon: repo.offline ? Icons.cloud_off_rounded : Icons.cloud_download_rounded,
                         text: repo.busy
                             ? 'Загружаю…'
                             : (repo.offline ? 'Нет сохранённых данных за эту неделю' : 'Данных за эту неделю нет'),
                         action: repo.busy
-                            ? const CircularProgressIndicator()
+                            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                             : (repo.offline
                                 ? null
                                 : FilledButton.tonal(
-                                    onPressed: () => repo.loadWeek(_delta, force: true), child: const Text('Обновить'))),
+                                    onPressed: () => repo.loadWeek(_delta, force: true),
+                                    child: const Text('Обновить'))),
                       )
                     else if (day == null || day.lessons.isEmpty)
                       EmptyState(
-                        icon: Icons.weekend_outlined,
-                        text: day?.holiday == true ? (day!.holidayText.isEmpty ? 'Выходной' : day.holidayText) : 'Уроков нет',
+                        icon: day?.holiday == true ? Icons.beach_access_rounded : Icons.weekend_rounded,
+                        text: day?.holiday == true
+                            ? (day!.holidayText.isEmpty ? 'Выходной' : day.holidayText)
+                            : 'Уроков нет',
                       )
                     else ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                        child: Row(children: [
+                          Text(
+                            '${lessons.where((l) => l.isLesson).length} уроков',
+                            style: t.labelMedium?.copyWith(color: c.onSurfaceVariant),
+                          ),
+                          if (hw > 0) ...[
+                            Text(' · ', style: t.labelMedium?.copyWith(color: c.onSurfaceVariant)),
+                            Text('$hw с заданием',
+                                style: t.labelMedium?.copyWith(color: c.onSurfaceVariant)),
+                          ],
+                          const Spacer(),
+                          Text(timeAgo(week.fetchedAt),
+                              style: t.labelSmall?.copyWith(color: c.onSurfaceVariant)),
+                        ]),
+                      ),
                       DayHeader(day: day),
-                      for (final l in day.lessons) LessonCard(lesson: l, date: day.date),
+                      for (final l in day.lessons)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: LessonCard(lesson: l, date: day.date),
+                        ),
                     ],
                     if (showTimeHint)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
                         child: InkWell(
                           onTap: () => _bellsHint(context),
-                          child: Text('Время уроков школа на портале не указала — можно задать звонки в Настройках.',
-                              textAlign: TextAlign.center, style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                          child: Text(
+                            'Время уроков школа на портале не указала — звонки можно задать в Настройках.',
+                            textAlign: TextAlign.center,
+                            style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                          ),
                         ),
                       ),
-                    if (week != null)
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text('Обновлено ${timeAgo(week.fetchedAt)}', textAlign: TextAlign.center, style: t.bodySmall),
-                      ),
+                    const SizedBox(height: 24),
                   ]),
                 ),
               ),
@@ -302,6 +474,8 @@ class _HomeworkTabState extends State<HomeworkTab> {
 
   @override
   Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: Listenable.merge([repo, settings]),
       builder: (context, _) {
@@ -318,18 +492,22 @@ class _HomeworkTabState extends State<HomeworkTab> {
           all.sort((a, b) => b.$1.date.compareTo(a.$1.date));
         }
         final subjects = all.map((e) => e.$2.subject).toSet().toList()..sort();
-        if (_subject != null && !subjects.contains(_subject)) _subject = null;
-        final items = all.where((e) => _subject == null || e.$2.subject == _subject).toList();
+        final subject = subjects.contains(_subject) ? _subject : null;
+        final items = all.where((e) => subject == null || e.$2.subject == subject).toList();
         final children = <Widget>[];
+
         if (settings.hwByWeek) {
           final bySubject = <String, List<(Day, Lesson)>>{};
           for (final e in items) {
             bySubject.putIfAbsent(e.$2.subject, () => []).add(e);
           }
           for (final s in bySubject.keys.toList()..sort()) {
-            children.add(_sectionTitle(context, s));
+            children.add(SectionTitle(s, padding: const EdgeInsets.fromLTRB(20, 16, 20, 6)));
             for (final e in bySubject[s]!) {
-              children.add(HomeworkCard(lesson: e.$2, date: e.$1.date, showDate: true));
+              children.add(Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: HomeworkCard(lesson: e.$2, date: e.$1.date, showDate: true),
+              ));
             }
           }
         } else {
@@ -341,15 +519,22 @@ class _HomeworkTabState extends State<HomeworkTab> {
                 title: e.$1.title,
                 lessons: e.$1.lessons.where((l) => _subject == null || l.subject == _subject).toList(),
               );
-              children.add(DayHeader(day: dayItems, homeworkOnly: true));
+              children.add(Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: DayHeader(day: dayItems, homeworkOnly: true),
+              ));
               last = e.$1;
             }
-            children.add(HomeworkCard(lesson: e.$2, date: e.$1.date));
+            children.add(Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: HomeworkCard(lesson: e.$2, date: e.$1.date),
+            ));
           }
         }
+
         return Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
             child: SegmentedButton<int>(
               showSelectedIcon: false,
               segments: const [
@@ -360,10 +545,22 @@ class _HomeworkTabState extends State<HomeworkTab> {
               onSelectionChanged: (s) => setState(() => _mode = s.first),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Row(children: [
+              Text(
+                '${items.length} ${_mode == 0 ? 'к выполнению' : 'заданий'}',
+                style: t.labelMedium?.copyWith(color: c.onSurfaceVariant),
+              ),
+              const Spacer(),
+              Text('${subjects.length} ${subjects.length == 1 ? 'предмет' : 'предметов'}',
+                  style: t.labelSmall?.copyWith(color: c.onSurfaceVariant)),
+            ]),
+          ),
           if (subjects.length > 1)
             SizedBox(
-              height: 46,
-              child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+              height: 50,
+              child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
@@ -381,10 +578,10 @@ class _HomeworkTabState extends State<HomeworkTab> {
             child: RefreshIndicator(
               onRefresh: repo.refreshAll,
               child: SelectionArea(
-                child: ListView(children: [
+                child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
                   if (items.isEmpty)
                     EmptyState(
-                      icon: repo.offline ? Icons.cloud_off : Icons.task_alt,
+                      icon: repo.offline ? Icons.cloud_off_rounded : Icons.task_alt_rounded,
                       text: repo.busy && repo.allDays().isEmpty
                           ? 'Загружаю…'
                           : (_mode == 0 ? 'Заданий пока нет' : 'Прошедших заданий нет'),
@@ -442,12 +639,12 @@ class _GradesTabState extends State<GradesTab> {
       builder: (context, _) {
         return Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: SegmentedButton<int>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: 0, label: Text('Текущие'), icon: Icon(Icons.grid_view_outlined)),
-                ButtonSegment(value: 1, label: Text('Итоговые'), icon: Icon(Icons.emoji_events_outlined)),
+                ButtonSegment(value: 0, label: Text('Текущие'), icon: Icon(Icons.grid_view_rounded)),
+                ButtonSegment(value: 1, label: Text('Итоговые'), icon: Icon(Icons.emoji_events_rounded)),
               ],
               selected: {_mode},
               onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -463,8 +660,8 @@ class _GradesTabState extends State<GradesTab> {
     final ps = repo.periods;
     if (ps.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 46,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+      height: 50,
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), children: [
         for (final p in ps)
           Padding(
             padding: const EdgeInsets.only(right: 6),
@@ -489,40 +686,52 @@ class _GradesTabState extends State<GradesTab> {
     final overall = avgs.isEmpty ? null : avgs.reduce((a, b) => a + b) / avgs.length;
     final periodText = period == null ? (repo.periods.isEmpty ? '' : 'Год') : period.label;
     final children = <Widget>[_periodChips(context, period)];
+
     if (subjects.isNotEmpty) {
-      children.add(Card(
-        margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-        elevation: 0,
-        color: c.surfaceContainerLow,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+      children.add(Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: AppCard(
+          padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
           child: Row(children: [
-            Text(overall == null ? '—' : fmtAvg(overall),
-                style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w800, color: avgColor(context, overall))),
-            const SizedBox(width: 12),
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: avgColor(context, overall).withValues(alpha: 0.13),
+                shape: BoxShape.circle,
+              ),
+              child: Text(overall == null ? '—' : fmtAvg(overall),
+                  style: t.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800, color: avgColor(context, overall), fontSize: 20)),
+            ),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('средний балл по предметам', style: TextStyle(fontWeight: FontWeight.w600)),
+                Text('средний балл по предметам', style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
                 Text(
                     [
                       if (period != null) _periodRange(period) else if (periodText.isNotEmpty) periodText,
                       '${allMarks.length} оц.',
+                      '${subjects.length} предм.',
                     ].join(' · '),
-                    style: t.bodySmall),
+                    style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
               ]),
             ),
             IconButton(
               tooltip: 'Поделиться всеми оценками',
-              icon: const Icon(Icons.share_outlined),
+              icon: const Icon(Icons.ios_share_rounded, size: 20),
               onPressed: () => FileActions.shareText(shareAllMarks(subjects, period: periodText)),
             ),
           ]),
         ),
       ));
     }
+
     if (subjects.isEmpty) {
       children.add(EmptyState(
-        icon: Icons.grade_outlined,
+        icon: Icons.grade_rounded,
         text: repo.busy
             ? 'Загружаю оценки…'
             : (period != null && (repo.grades?.subjects.isNotEmpty ?? false)
@@ -535,43 +744,64 @@ class _GradesTabState extends State<GradesTab> {
     } else if (settings.gradesByDate) {
       allMarks.sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
       for (final m in allMarks) {
-        children.add(ListTile(
-          leading: MarkChip(mark: m),
-          title: Text(m.subject, style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: m.comment.isEmpty ? null : Text(m.comment),
-          trailing: m.date == null ? null : Text(dayMonth(m.date!), style: t.bodySmall),
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          child: AppCard(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(children: [
+              MarkChip(mark: m),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(m.subject, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (m.comment.isNotEmpty)
+                    Text(m.comment,
+                        style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                ]),
+              ),
+              if (m.date != null) Text(dayMonth(m.date!), style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+            ]),
+          ),
         ));
       }
     } else {
       for (final s in subjects) {
         final avg = s.computedAverage;
-        children.add(Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          elevation: 0,
-          color: c.surfaceContainerLow,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(16, 3, 16, 3),
+          child: AppCard(
+            padding: const EdgeInsets.fromLTRB(16, 12, 6, 14),
             onTap: () => Navigator.push(
                 context, MaterialPageRoute(builder: (_) => SubjectMarksScreen(subject: s, period: periodText))),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 4, 14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(child: Text(s.subject, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-                  if (avg != null)
-                    Text(fmtAvg(avg), style: t.titleMedium?.copyWith(color: avgColor(context, avg), fontWeight: FontWeight.w800)),
-                  IconButton(
-                    tooltip: 'Поделиться',
-                    icon: const Icon(Icons.share_outlined, size: 20),
-                    onPressed: () => FileActions.shareText(shareSubjectMarks(s, period: periodText)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(s.subject, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                if (avg != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: avgColor(context, avg).withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(fmtAvg(avg),
+                        style: t.titleMedium?.copyWith(
+                            color: avgColor(context, avg), fontWeight: FontWeight.w800)),
                   ),
-                ]),
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: Wrap(spacing: 8, runSpacing: 8, children: s.marks.map((m) => MarkChip(mark: m)).toList()),
+                IconButton(
+                  tooltip: 'Поделиться',
+                  icon: const Icon(Icons.ios_share_rounded, size: 19),
+                  onPressed: () => FileActions.shareText(shareSubjectMarks(s, period: periodText)),
                 ),
               ]),
-            ),
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Wrap(spacing: 7, runSpacing: 7, children: s.marks.map((m) => MarkChip(mark: m)).toList()),
+              ),
+            ]),
           ),
         ));
       }
@@ -579,7 +809,9 @@ class _GradesTabState extends State<GradesTab> {
     children.add(const SizedBox(height: 24));
     return RefreshIndicator(
       onRefresh: repo.refreshAll,
-      child: SelectionArea(child: ListView(children: children)),
+      child: SelectionArea(
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: children),
+      ),
     );
   }
 
@@ -592,7 +824,7 @@ class _GradesTabState extends State<GradesTab> {
         onRefresh: repo.refreshAll,
         child: ListView(children: [
           EmptyState(
-            icon: Icons.emoji_events_outlined,
+            icon: Icons.emoji_events_rounded,
             text: repo.busy ? 'Загружаю…' : 'Итоговых оценок пока нет',
             action: repo.busy || repo.offline ? null : FilledButton.tonal(onPressed: repo.refreshAll, child: const Text('Обновить')),
           ),
@@ -609,10 +841,13 @@ class _GradesTabState extends State<GradesTab> {
     return RefreshIndicator(
       onRefresh: repo.refreshAll,
       child: SelectionArea(
-        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
           SizedBox(
-            height: 46,
-            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+            height: 50,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), children: [
               for (var i = 0; i < f.headers.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
@@ -621,35 +856,42 @@ class _GradesTabState extends State<GradesTab> {
             ]),
           ),
           if (f.forecast)
-            Card(
-              margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-              elevation: 0,
-              color: c.secondaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(children: [
-                  Icon(Icons.auto_graph, color: c.onSecondaryContainer),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: AppCard(
+                color: c.secondaryContainer.withValues(alpha: 0.55),
+                border: false,
+                padding: const EdgeInsets.all(14),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.auto_graph_rounded, color: c.onSecondaryContainer, size: 20),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text('Прогноз по текущим оценкам (средний балл с весами, округление от ,5). '
+                    child: Text(
+                        'Прогноз по текущим оценкам (средний балл с весами, округление от ,5). '
                         'Официальные итоговые появятся, когда их выставят.',
                         style: t.bodySmall?.copyWith(color: c.onSecondaryContainer)),
                   ),
                 ]),
               ),
             ),
-          if (rows.isEmpty) const EmptyState(icon: Icons.emoji_events_outlined, text: 'За этот период оценок нет'),
+          if (rows.isEmpty) const EmptyState(icon: Icons.emoji_events_rounded, text: 'За этот период оценок нет'),
           for (final r in rows)
-            Card(
-              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-              elevation: 0,
-              color: c.surfaceContainerLow,
-              child: ListTile(
-                leading: MarkChip(mark: Mark(value: r.values[col]), forecast: f.forecast),
-                title: Text(r.subject, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: col < r.notes.length && r.notes[col].isNotEmpty
-                    ? Text('средний ${r.notes[col].replaceAll('.', ',')}')
-                    : null,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+              child: AppCard(
+                padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
+                child: Row(children: [
+                  MarkChip(mark: Mark(value: r.values[col]), forecast: f.forecast),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(r.subject, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                      if (col < r.notes.length && r.notes[col].isNotEmpty)
+                        Text('средний ${r.notes[col].replaceAll('.', ',')}',
+                            style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                    ]),
+                  ),
+                ]),
               ),
             ),
         ]),
@@ -667,6 +909,7 @@ class SubjectMarksScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final c = Theme.of(context).colorScheme;
     final avg = subject.computedAverage;
     final marks = subject.marks.toList()..sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
     final text = shareSubjectMarks(subject, period: period);
@@ -674,25 +917,57 @@ class SubjectMarksScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(subject.subject),
         actions: [
-          IconButton(tooltip: 'Копировать', icon: const Icon(Icons.copy), onPressed: () => copyText(context, text)),
-          IconButton(tooltip: 'Поделиться', icon: const Icon(Icons.share_outlined), onPressed: () => FileActions.shareText(text)),
+          IconButton(tooltip: 'Копировать', icon: const Icon(Icons.copy_rounded), onPressed: () => copyText(context, text)),
+          IconButton(tooltip: 'Поделиться', icon: const Icon(Icons.ios_share_rounded), onPressed: () => FileActions.shareText(text)),
         ],
       ),
       body: SelectionArea(
-        child: ListView(children: [
-          ListTile(
-            title: Text(avg == null ? '—' : fmtAvg(avg),
-                style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w800, color: avgColor(context, avg))),
-            subtitle: Text(['средний балл', if (period.isNotEmpty) period, '${marks.length} оц.'].join(' · ')),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          AppCard(
+            padding: const EdgeInsets.all(18),
+            child: Row(children: [
+              Container(
+                width: 60,
+                height: 60,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: avgColor(context, avg).withValues(alpha: 0.13), shape: BoxShape.circle),
+                child: Text(avg == null ? '—' : fmtAvg(avg),
+                    style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: avgColor(context, avg))),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('средний балл', style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  Text([
+                    if (period.isNotEmpty) period,
+                    '${marks.length} оц.',
+                  ].join(' · '), style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                ]),
+              ),
+            ]),
           ),
-          const Divider(height: 1),
+          const SizedBox(height: 10),
           for (final m in marks)
-            ListTile(
-              leading: MarkChip(mark: m),
-              title: Text(m.comment.isEmpty ? 'Оценка' : m.comment),
-              subtitle: Text([if (m.date != null) dayLong(m.date!), if (m.weight != 1) 'вес ${fmtWeight(m.weight)}'].join(' · ')),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: AppCard(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(children: [
+                  MarkChip(mark: m),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(m.comment.isEmpty ? 'Оценка' : m.comment),
+                  ),
+                  Text(
+                    [
+                      if (m.date != null) dayLong(m.date!),
+                      if (m.weight != 1) 'вес ${fmtWeight(m.weight)}',
+                    ].join(' · '),
+                    style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                  ),
+                ]),
+              ),
             ),
-          const SizedBox(height: 24),
         ]),
       ),
     );

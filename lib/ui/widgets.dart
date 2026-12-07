@@ -2,12 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models.dart';
-import '../core/myschool.dart' show roundedMark;
 import '../core/share_format.dart';
-import '../core/util.dart';
 import '../services.dart';
 import 'file_actions.dart';
 import 'login_screen.dart';
+import 'theme.dart';
 
 const monthsGen = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -18,16 +17,19 @@ const weekdaysShort = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 String dayLong(DateTime d) => '${weekdaysFull[d.weekday - 1]}, ${d.day} ${monthsGen[d.month - 1]}';
 String dayMonth(DateTime d) => '${d.day} ${monthsGen[d.month - 1]}';
-bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
 DateTime today() {
   final n = DateTime.now();
   return DateTime(n.year, n.month, n.day);
 }
 
+bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
 String weekRange(DateTime monday) {
   final end = monday.add(const Duration(days: 6));
-  if (monday.month == end.month) return '${monday.day}–${end.day} ${monthsGen[end.month - 1]}';
-  return '${dayMonth(monday)} – ${dayMonth(end)}';
+  return end.month == monday.month
+      ? '${monday.day}–${end.day} ${monthsGen[end.month - 1]}'
+      : '${dayMonth(monday)} – ${dayMonth(end)}';
 }
 
 String timeAgo(DateTime t) {
@@ -35,112 +37,274 @@ String timeAgo(DateTime t) {
   if (d.inMinutes < 1) return 'только что';
   if (d.inMinutes < 60) return '${d.inMinutes} мин назад';
   if (d.inHours < 24) return '${d.inHours} ч назад';
-  return '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} ${t.hour}:${t.minute.toString().padLeft(2, '0')}';
+  if (d.inDays == 1) return 'вчера';
+  return '${d.inDays} дн назад';
 }
 
-Color markColor(BuildContext context, Mark m) {
-  final n = m.numeric;
-  final c = Theme.of(context).colorScheme;
-  if (n == null) return c.outline;
-  if (n >= 4.5) return Colors.green.shade600;
-  if (n >= 3.5) return Colors.teal.shade600;
-  if (n >= 2.5) return Colors.orange.shade700;
-  return Colors.red.shade600;
-}
+String ddmmhhmm(DateTime t) =>
+    '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} ${t.hour}:${t.minute.toString().padLeft(2, '0')}';
 
-Color avgColor(BuildContext context, double? a) =>
-    a == null ? Theme.of(context).colorScheme.outline : markColor(context, Mark(value: roundedMark(a)));
+Color markColor(BuildContext context, Mark m) => AppPalette.of(context).forMark(m.numeric?.round());
+
+Color avgColor(BuildContext context, double? a) => AppPalette.of(context).forAverage(a);
 
 String fmtAvg(double a) => a.toStringAsFixed(2).replaceAll('.', ',');
 String fmtWeight(double w) => w % 1 == 0 ? w.toInt().toString() : w.toString();
 
-/// A mark as in the official app: a rounded square, weight as a small badge.
-class MarkChip extends StatelessWidget {
-  const MarkChip({super.key, required this.mark, this.size = 34, this.forecast = false});
-  final Mark mark;
-  final double size;
-  final bool forecast;
-  @override
-  Widget build(BuildContext context) {
-    final col = markColor(context, mark);
-    final tip = [
-      if (mark.date != null) dayMonth(mark.date!),
-      if (mark.weight != 1) 'вес ${fmtWeight(mark.weight)}',
-      if (mark.comment.isNotEmpty) mark.comment,
-    ].join(' · ');
-    final box = Container(
-      constraints: BoxConstraints(minWidth: size, minHeight: size),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-        color: col.withValues(alpha: forecast ? 0.06 : 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: col.withValues(alpha: forecast ? 0.5 : 0.9), width: forecast ? 1 : 1.4),
-      ),
-      child: Center(
-        widthFactor: 1,
-        heightFactor: 1,
-        child: Text(mark.value,
-            style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: size * 0.45, height: 1.1)),
-      ),
-    );
-    final chip = mark.weight == 1
-        ? box
-        : Stack(clipBehavior: Clip.none, children: [
-            box,
-            Positioned(
-              right: size < 32 ? -6 : -5,
-              bottom: size < 32 ? -6 : -5,
-              child: Container(
-                width: size < 32 ? 14 : 17,
-                height: size < 32 ? 14 : 17,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, shape: BoxShape.circle),
-                child: Text(fmtWeight(mark.weight),
-                    style: TextStyle(
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        fontSize: size < 32 ? 8.5 : 10,
-                        fontWeight: FontWeight.w700)),
-              ),
-            ),
-          ]);
-    return tip.isEmpty ? chip : Tooltip(message: tip, triggerMode: TooltipTriggerMode.tap, child: chip);
-  }
-}
+/// A surface card with the app's rounding and hairline border. Flat by design:
+/// depth comes from the tonal surface, not shadows.
+class AppCard extends StatelessWidget {
+  const AppCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.onTap,
+    this.color,
+    this.gradient,
+    this.border = true,
+    this.radius = 20,
+  });
 
-/// Lesson number in a tinted circle.
-class LessonNumber extends StatelessWidget {
-  const LessonNumber(this.number, {super.key});
-  final String number;
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  final Color? color;
+  final List<Color>? gradient;
+  final bool border;
+  final double radius;
+
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
-    return Container(
-      width: 30,
-      height: 30,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
-      child: Text(number.isEmpty ? '•' : number,
-          style: TextStyle(color: c.onPrimaryContainer, fontWeight: FontWeight.w700)),
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(radius),
+      side: border ? BorderSide(color: c.outlineVariant.withValues(alpha: 0.45)) : BorderSide.none,
     );
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: gradient == null ? (color ?? c.surfaceContainerLow) : null,
+        gradient: gradient == null ? null : LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradient!,
+        ),
+        shape: shape,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: shape,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rounded tinted square behind an icon — the app's small "avatar".
+class SoftIcon extends StatelessWidget {
+  const SoftIcon(this.icon, {super.key, this.color, this.size = 40, this.radius = 13});
+
+  final IconData icon;
+  final Color? color;
+  final double size;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = color ?? Theme.of(context).colorScheme.primary;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: Icon(icon, size: size * 0.5, color: fg),
+    );
+  }
+}
+
+/// Section heading with an optional action on the right.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.title, {super.key, this.action, this.padding = const EdgeInsets.fromLTRB(4, 0, 0, 0)});
+
+  final String title;
+  final Widget? action;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: padding,
+      child: Row(children: [
+        Expanded(child: Text(title, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+        ?action,
+      ]),
+    );
+  }
+}
+
+/// Number with a caption, used in summary rows.
+class StatPill extends StatelessWidget {
+  const StatPill({super.key, required this.value, required this.label, this.color});
+
+  final String value;
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    final fg = color ?? c.onSurface;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
+      Text(value, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: fg, height: 1.1)),
+      const SizedBox(height: 2),
+      Text(label,
+          style: t.labelSmall?.copyWith(color: c.onSurfaceVariant),
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis),
+    ]);
+  }
+}
+
+/// A mark as in the official app: a filled rounded square, weight as a small badge.
+class MarkChip extends StatelessWidget {
+  const MarkChip({super.key, required this.mark, this.size = 34, this.forecast = false});
+
+  final Mark mark;
+  final double size;
+  final bool forecast;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final palette = AppPalette.of(context);
+    final numeric = mark.numeric;
+    final col = palette.forMark(numeric?.round());
+    final tip = [
+      mark.subject,
+      if (mark.date != null) dayMonth(mark.date!),
+      if (mark.kind.isNotEmpty) mark.kind,
+      if (mark.weight != 1) 'вес ${fmtWeight(mark.weight)}',
+      if (mark.comment.isNotEmpty) mark.comment,
+    ].where((e) => e.isNotEmpty).join(' · ');
+
+    final chip = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: numeric == null
+            ? c.surfaceContainerHighest
+            : (forecast ? col.withValues(alpha: 0.12) : col),
+        borderRadius: BorderRadius.circular(size * 0.32),
+        border: forecast && numeric != null ? Border.all(color: col.withValues(alpha: 0.6), width: 1.4) : null,
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: Text(
+            mark.value,
+            style: TextStyle(
+              color: numeric == null
+                  ? c.onSurface
+                  : (forecast ? col : (numeric >= 2.5 && numeric < 4.5 ? Colors.black : Colors.white)),
+              fontSize: size * 0.46,
+              fontWeight: FontWeight.w800,
+              height: 1,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final badge = mark.weight != 1
+        ? Positioned(
+            right: -4,
+            bottom: -4,
+            child: Container(
+              width: size * 0.5,
+              height: size * 0.5,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: c.outlineVariant.withValues(alpha: 0.6)),
+              ),
+              child: Text(fmtWeight(mark.weight),
+                  style: TextStyle(
+                      color: c.onSurface,
+                      fontSize: size < 32 ? 8.5 : 10,
+                      fontWeight: FontWeight.w700)),
+            ),
+          )
+        : null;
+
+    final stacked = badge == null ? chip : SizedBox(width: size, height: size, child: Stack(clipBehavior: Clip.none, children: [chip, badge]));
+    return tip.isEmpty ? stacked : Tooltip(message: tip, triggerMode: TooltipTriggerMode.tap, child: stacked);
+  }
+}
+
+/// Lesson number in a soft circle with the bell time under it.
+class LessonNumber extends StatelessWidget {
+  const LessonNumber(this.number, {super.key, this.time = ''});
+
+  final String number;
+  final String time;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Column(children: [
+      Container(
+        width: 38,
+        height: 38,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c.primary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Text(
+          number.isEmpty ? '•' : number,
+          style: t.titleMedium?.copyWith(color: c.primary, fontWeight: FontWeight.w800),
+        ),
+      ),
+      if (time.isNotEmpty) ...[
+        const SizedBox(height: 5),
+        for (final x in time.split(RegExp(r'[–-]')))
+          Text(x.trim(), style: t.labelSmall?.copyWith(color: c.onSurfaceVariant, height: 1.35)),
+      ],
+    ]);
   }
 }
 
 class SmallTag extends StatelessWidget {
   const SmallTag(this.text, {super.key, this.icon, this.color});
+
   final String text;
   final IconData? icon;
   final Color? color;
+
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
     final fg = color ?? c.onSecondaryContainer;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-          color: color == null ? c.secondaryContainer : color!.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
+        color: color == null ? c.secondaryContainer.withValues(alpha: 0.7) : color!.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(icon, size: 13, color: fg)),
-        Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg)),
+        if (icon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 13, color: fg)),
+        Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg, fontWeight: FontWeight.w600)),
       ]),
     );
   }
@@ -151,87 +315,117 @@ String lessonMeta(Lesson l) => [
       if (l.teacher.isNotEmpty) l.teacher,
     ].join(' · ');
 
+/// Stable accent per subject, so the same subject keeps its colour everywhere.
+Color subjectColor(BuildContext context, String subject) {
+  final palette = AppPalette.of(context);
+  final c = Theme.of(context).colorScheme;
+  final colors = [
+    palette.mark5,
+    palette.mark4,
+    c.tertiary,
+    palette.mark3,
+    c.primary,
+    palette.mark2,
+  ];
+  var hash = 0;
+  for (final unit in subject.codeUnits) {
+    hash = (hash * 31 + unit) & 0x7fffffff;
+  }
+  return colors[hash % colors.length];
+}
+
 /// Day card row: number + time, subject, room/teacher, homework snippet, files, marks.
 class LessonCard extends StatelessWidget {
   const LessonCard({super.key, required this.lesson, required this.date, this.showHomework = true});
+
   final Lesson lesson;
   final DateTime date;
   final bool showHomework;
 
   @override
   Widget build(BuildContext context) {
-    final compact = Services.I.settings.compact;
     final t = Theme.of(context).textTheme;
     final c = Theme.of(context).colorScheme;
     final meta = lessonMeta(lesson);
-    final times = lesson.time.split(RegExp(r'[–-]'));
+    final accent = subjectColor(context, lesson.subject);
+
     return Card(
-      margin: EdgeInsets.symmetric(horizontal: 12, vertical: compact ? 3 : 4),
-      elevation: 0,
-      color: c.surfaceContainerLow,
-      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: () => showLessonSheet(context, lesson, date),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(12, compact ? 8 : 12, 12, compact ? 8 : 12),
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              width: 44,
-              child: Column(children: [
-                lesson.isLesson ? LessonNumber(lesson.number) : Icon(Icons.assignment_outlined, color: c.primary),
-                if (lesson.time.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  for (final x in times) Text(x.trim(), style: t.labelSmall?.copyWith(color: c.onSurfaceVariant)),
-                ],
-              ]),
+            if (lesson.isLesson) LessonNumber(lesson.number, time: lesson.time) else SoftIcon(Icons.assignment_outlined, color: accent),
+            const SizedBox(width: 12),
+            Container(
+              width: 3,
+              height: 38,
+              margin: const EdgeInsets.only(top: 2, right: 12),
+              decoration: BoxDecoration(color: accent.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(3)),
             ),
-            const SizedBox(width: 8),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Flexible(child: Text(lesson.subject, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
-                  if (lesson.hasHomework && !showHomework) ...[const SizedBox(width: 6), const SmallTag('ДЗ')],
-                  if (lesson.absence.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    SmallTag(lesson.absence, color: c.error),
-                  ],
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Text(lesson.subject,
+                        style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+                  if (lesson.marks.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Wrap(spacing: 4, runSpacing: 4, children: [
+                        for (final m in lesson.marks) MarkChip(mark: m, size: 28),
+                      ]),
+                    ),
+                  if (lesson.absence.isNotEmpty)
+                    Padding(padding: const EdgeInsets.only(left: 6), child: SmallTag(lesson.absence, color: c.error)),
                 ]),
+                if (lesson.topic.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(lesson.topic,
+                        style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ),
                 if (meta.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.only(top: 5),
                     child: Text(meta, style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
                   ),
-                if (lesson.topic.isNotEmpty && !compact)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(lesson.topic, style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                if (showHomework && lesson.homework.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                if (showHomework && lesson.hasHomework) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                    decoration: BoxDecoration(
+                      color: c.surfaceContainerHighest.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2, right: 6),
-                        child: Icon(Icons.home_work_outlined, size: 16, color: c.primary),
-                      ),
+                      Icon(Icons.edit_note_rounded, size: 17, color: c.onSurfaceVariant),
+                      const SizedBox(width: 7),
                       Expanded(
-                        child: Text(lesson.homework,
-                            style: t.bodyMedium, maxLines: compact ? 2 : 3, overflow: TextOverflow.ellipsis),
+                        child: Text(
+                          lesson.homework.isEmpty ? 'Прикреплён файл к заданию' : lesson.homework,
+                          style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ]),
                   ),
+                ],
                 if (showHomework && lesson.files.isNotEmpty)
-                  Padding(padding: const EdgeInsets.only(top: 6), child: AttachmentRow(files: lesson.files)),
+                  Padding(padding: const EdgeInsets.only(top: 8), child: AttachmentRow(files: lesson.files)),
+                if (!showHomework && lesson.hasHomework)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: SmallTag('Есть задание', icon: Icons.edit_note_rounded),
+                  ),
               ]),
             ),
-            if (lesson.marks.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 8, top: 2),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  for (final m in lesson.marks)
-                    Padding(padding: const EdgeInsets.only(bottom: 8), child: MarkChip(mark: m, size: 32)),
-                ]),
-              ),
           ]),
         ),
       ),
@@ -242,6 +436,7 @@ class LessonCard extends StatelessWidget {
 /// Homework item (Задания): subject, text, files, share.
 class HomeworkCard extends StatelessWidget {
   const HomeworkCard({super.key, required this.lesson, required this.date, this.showDate = false});
+
   final Lesson lesson;
   final DateTime date;
   final bool showDate;
@@ -250,38 +445,46 @@ class HomeworkCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = Theme.of(context).colorScheme;
+    final accent = subjectColor(context, lesson.subject);
     final sub = [
       if (showDate) dayLong(date),
       if (lesson.isLesson && lesson.number.isNotEmpty) 'к ${lesson.number} уроку',
+      if (lesson.teacher.isNotEmpty) lesson.teacher,
     ].join(' · ');
+
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      elevation: 0,
-      color: c.surfaceContainerLow,
-      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: () => showLessonSheet(context, lesson, date),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 4, 12),
+          padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
+              Container(
+                width: 4,
+                height: 40,
+                margin: const EdgeInsets.only(right: 12),
+                decoration: BoxDecoration(color: accent.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(3)),
+              ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(lesson.subject, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                  if (sub.isNotEmpty) Text(sub, style: t.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                  Text(lesson.subject, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  if (sub.isNotEmpty)
+                    Text(sub, style: t.bodySmall?.copyWith(color: c.onSurfaceVariant), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ]),
               ),
               ...lesson.marks.map((m) => Padding(padding: const EdgeInsets.only(left: 4), child: MarkChip(mark: m, size: 28))),
               IconButton(
                 tooltip: 'Поделиться',
-                icon: const Icon(Icons.share_outlined, size: 20),
+                icon: const Icon(Icons.ios_share_rounded, size: 20),
                 onPressed: () => shareHomework(context, lesson, date),
               ),
             ]),
             if (lesson.homework.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(right: 10, top: 2),
-                child: Text(lesson.homework, style: t.bodyMedium, maxLines: 6, overflow: TextOverflow.ellipsis),
+                padding: const EdgeInsets.only(right: 10, top: 4),
+                child: Text(lesson.homework,
+                    style: t.bodyMedium?.copyWith(height: 1.35), maxLines: 6, overflow: TextOverflow.ellipsis),
               ),
             if (lesson.files.isNotEmpty)
               Padding(padding: const EdgeInsets.only(top: 8, right: 10), child: AttachmentRow(files: lesson.files)),
@@ -295,25 +498,36 @@ class HomeworkCard extends StatelessWidget {
 /// Day header: «Вторник, 17 ноября · сегодня» + share the whole day.
 class DayHeader extends StatelessWidget {
   const DayHeader({super.key, required this.day, this.homeworkOnly = false, this.label});
+
   final Day day;
   final bool homeworkOnly;
   final String? label;
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final c = Theme.of(context).colorScheme;
     final isToday = sameDay(day.date, today());
     final isTomorrow = sameDay(day.date, today().add(const Duration(days: 1)));
+    final title = label ?? dayLong(day.date);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 4, 2),
+      padding: const EdgeInsets.fromLTRB(4, 18, 0, 8),
       child: Row(children: [
-        Expanded(
-          child: Text(label ?? '${dayLong(day.date)}${isToday ? ' · сегодня' : (isTomorrow ? ' · завтра' : '')}',
-              style: t.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700)),
+        Flexible(
+          child: Text(title, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
         ),
+        if (isToday)
+          const Padding(padding: EdgeInsets.only(left: 8), child: SmallTag('сегодня')),
+        if (isTomorrow)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: SmallTag('завтра', color: c.primary),
+          ),
+        const Spacer(),
         IconButton(
           visualDensity: VisualDensity.compact,
           tooltip: homeworkOnly ? 'Поделиться заданиями дня' : 'Поделиться днём',
-          icon: const Icon(Icons.share_outlined, size: 20),
+          icon: const Icon(Icons.ios_share_rounded, size: 19),
           onPressed: () => FileActions.shareText(homeworkOnly ? shareDayText(day) : shareDayFull(day)),
         ),
       ]),
@@ -337,7 +551,6 @@ Future<void> shareHomework(BuildContext context, Lesson l, DateTime date) async 
   }
   await showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
     builder: (ctx) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(
@@ -375,64 +588,84 @@ void showLessonSheet(BuildContext context, Lesson l, DateTime date) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    showDragHandle: true,
     useSafeArea: true,
     builder: (ctx) {
       final t = Theme.of(ctx).textTheme;
+      final c = Theme.of(ctx).colorScheme;
       final share = shareLessonText(l, date, includeTopic: false);
       final meta = lessonMeta(l);
+      final accent = subjectColor(ctx, l.subject);
       return DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.6,
+        initialChildSize: 0.62,
         maxChildSize: 0.95,
         builder: (ctx, controller) => SelectionArea(
-          child: ListView(controller: controller, padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [
-            Text(l.subject, style: t.headlineSmall),
-            const SizedBox(height: 4),
-            Text(
-                [
-                  dayLong(date),
-                  if (l.isLesson && l.number.isNotEmpty) '${l.number} урок',
-                  if (l.time.isNotEmpty) l.time,
-                ].join(' · '),
-                style: t.bodyMedium),
-            if (meta.isNotEmpty) Text(meta, style: t.bodyMedium),
-            if (l.absence.isNotEmpty) Text(l.absence, style: t.bodyMedium?.copyWith(color: Theme.of(ctx).colorScheme.error)),
-            if (l.topic.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Text('Тема', style: t.labelLarge),
-              Text(l.topic),
-            ],
-            const SizedBox(height: 16),
-            Text('Домашнее задание', style: t.labelLarge),
-            Text(l.homework.isEmpty && l.files.isEmpty ? 'Не задано' : l.homework),
-            if (l.files.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              AttachmentRow(files: l.files),
-            ],
+          child: ListView(controller: controller, padding: const EdgeInsets.fromLTRB(20, 4, 20, 28), children: [
+            Row(children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.menu_book_rounded, color: accent, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(l.subject, style: t.headlineSmall)),
+            ]),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              SmallTag(dayLong(date)),
+              if (l.isLesson && l.number.isNotEmpty) SmallTag('${l.number} урок'),
+              if (l.time.isNotEmpty) SmallTag(l.time),
+              if (meta.isNotEmpty) SmallTag(meta),
+            ]),
+            if (l.absence.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: SmallTag(l.absence, color: c.error),
+              ),
             if (l.marks.isNotEmpty) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               Text('Оценки', style: t.labelLarge),
-              const SizedBox(height: 6),
-              for (final m in l.marks)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(children: [
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final m in l.marks)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
                     MarkChip(mark: m),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Text([
+                    const SizedBox(width: 6),
+                    Text([
                       if (m.weight != 1) 'вес ${fmtWeight(m.weight)}',
                       if (m.comment.isNotEmpty) m.comment,
-                    ].join(' · '))),
+                    ].join(' · ')),
                   ]),
-                ),
+              ]),
             ],
-            const SizedBox(height: 20),
+            if (l.topic.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Text('Тема', style: t.labelLarge),
+              const SizedBox(height: 4),
+              Text(l.topic),
+            ],
+            const SizedBox(height: 18),
+            Text('Домашнее задание', style: t.labelLarge),
+            const SizedBox(height: 6),
+            AppCard(
+              color: c.surfaceContainerHighest.withValues(alpha: 0.45),
+              border: false,
+              padding: const EdgeInsets.all(14),
+              child: Text(l.homework.isEmpty && l.files.isEmpty ? 'Не задано' : l.homework),
+            ),
+            if (l.files.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              AttachmentRow(files: l.files),
+            ],
+            const SizedBox(height: 22),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              FilledButton.tonalIcon(
+              FilledButton.icon(
                   onPressed: () => FileActions.shareText(share),
-                  icon: const Icon(Icons.share_outlined),
+                  icon: const Icon(Icons.ios_share_rounded),
                   label: const Text('Поделиться')),
               if (l.files.isNotEmpty)
                 OutlinedButton.icon(
@@ -454,24 +687,41 @@ void showLessonSheet(BuildContext context, Lesson l, DateTime date) {
 /// «‹ 17–23 ноября ›» header used by the week-based tabs.
 class WeekNav extends StatelessWidget {
   const WeekNav({super.key, required this.delta, required this.onChanged});
+
   final int delta;
   final ValueChanged<int> onChanged;
+
   @override
   Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = Theme.of(context).colorScheme;
     final monday = mondayOfNow().add(Duration(days: 7 * delta));
     final label = delta == 0 ? 'Эта неделя' : (delta == 1 ? 'Следующая неделя' : (delta == -1 ? 'Прошлая неделя' : ''));
     return Row(children: [
-      IconButton(onPressed: () => onChanged(delta - 1), icon: const Icon(Icons.chevron_left), tooltip: 'Назад'),
+      IconButton.filledTonal(
+        onPressed: () => onChanged(delta - 1),
+        icon: const Icon(Icons.chevron_left),
+        tooltip: 'Прошлая неделя',
+        visualDensity: VisualDensity.compact,
+      ),
       Expanded(
         child: GestureDetector(
           onTap: delta == 0 ? null : () => onChanged(0),
           child: Column(children: [
-            Text(weekRange(monday), style: Theme.of(context).textTheme.titleSmall),
-            if (label.isNotEmpty) Text(label, style: Theme.of(context).textTheme.bodySmall),
+            Text(weekRange(monday), style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text(label,
+                style: t.labelSmall?.copyWith(
+                  color: delta == 0 ? c.onSurfaceVariant : c.primary,
+                )),
           ]),
         ),
       ),
-      IconButton(onPressed: () => onChanged(delta + 1), icon: const Icon(Icons.chevron_right), tooltip: 'Вперёд'),
+      IconButton.filledTonal(
+        onPressed: () => onChanged(delta + 1),
+        icon: const Icon(Icons.chevron_right),
+        tooltip: 'Следующая неделя',
+        visualDensity: VisualDensity.compact,
+      ),
     ]);
   }
 }
@@ -483,18 +733,31 @@ DateTime mondayOfNow() {
 
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key, required this.icon, required this.text, this.action});
+
   final IconData icon;
   final String text;
   final Widget? action;
+
   @override
   Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 36),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 40, color: Theme.of(context).colorScheme.outline),
-        const SizedBox(height: 12),
-        Text(text, textAlign: TextAlign.center),
-        if (action != null) ...[const SizedBox(height: 12), action!],
+        Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            color: c.surfaceContainerHighest.withValues(alpha: 0.55),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, size: 30, color: c.onSurfaceVariant),
+        ),
+        const SizedBox(height: 14),
+        Text(text,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+        if (action != null) ...[const SizedBox(height: 14), action!],
       ]),
     );
   }
@@ -503,6 +766,7 @@ class EmptyState extends StatelessWidget {
 /// Offline / session banner shown on top of the tabs. Never blocks the cached data.
 class StatusBanner extends StatelessWidget {
   const StatusBanner({super.key});
+
   @override
   Widget build(BuildContext context) {
     final repo = Services.I.repo;
@@ -512,46 +776,68 @@ class StatusBanner extends StatelessWidget {
         final c = Theme.of(context).colorScheme;
         final t = Theme.of(context).textTheme;
         final updated = repo.lastSync == null ? 'нет данных' : 'обновлено ${ddmmhhmm(repo.lastSync!)}';
-        if (repo.offline) {
-          return Material(
-            color: c.surfaceContainerHighest,
-            child: InkWell(
-              onTap: repo.refreshAll,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Row(children: [
-                  Icon(Icons.cloud_off, size: 16, color: c.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text('Офлайн · $updated', style: t.bodySmall)),
-                ]),
-              ),
+
+        Widget banner({
+          required IconData icon,
+          required String text,
+          Color? color,
+          List<Widget> actions = const [],
+        }) {
+          final fg = color ?? c.onSurfaceVariant;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: AppCard(
+              color: color == null ? c.surfaceContainerHigh : fg.withValues(alpha: 0.10),
+              border: false,
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+              child: Row(children: [
+                Icon(icon, size: 18, color: fg),
+                const SizedBox(width: 10),
+                Expanded(child: Text(text, style: t.bodySmall?.copyWith(color: fg))),
+                ...actions,
+              ]),
             ),
           );
         }
-        if (repo.sessionExpired) {
-          return MaterialBanner(
-            backgroundColor: c.errorContainer,
-            content: Text(
-              'Нужен повторный вход в Госуслуги: браузерная сессия закончилась. '
-              'Данные на месте ($updated).',
-            ),
+
+        if (repo.offline) {
+          return banner(
+            icon: Icons.cloud_off_rounded,
+            text: 'Офлайн · $updated',
             actions: [
-              TextButton(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginWebView())),
-                child: const Text('Войти'),
+              IconButton(
+                tooltip: 'Обновить',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+                onPressed: repo.refreshAll,
               ),
+            ],
+          );
+        }
+        if (repo.sessionExpired) {
+          return banner(
+            icon: Icons.lock_clock_rounded,
+            color: c.error,
+            text: 'Сессия Госуслуг закончилась. Данные на месте ($updated).',
+            actions: [
               TextButton(
                 onPressed: repo.renewing ? null : repo.reloginSilently,
                 child: Text(repo.renewing ? 'Продлеваю…' : 'Продлить'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginWebView(cleanStart: true))),
+                child: const Text('Начать заново'),
               ),
             ],
           );
         }
         if (repo.lastError != null) {
-          return MaterialBanner(
-            backgroundColor: c.surfaceContainerHighest,
-            content: Text('${repo.lastError}\nПоказаны сохранённые данные ($updated).', style: t.bodySmall),
-            actions: [TextButton(onPressed: repo.refreshAll, child: const Text('Повторить'))],
+          return banner(
+            icon: Icons.info_outline_rounded,
+            text: '${repo.lastError}\nПоказаны сохранённые данные ($updated).',
+            actions: [
+              TextButton(onPressed: repo.refreshAll, child: const Text('Повторить')),
+            ],
           );
         }
         return const SizedBox.shrink();
