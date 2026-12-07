@@ -24,9 +24,9 @@ class _HomeShellState extends State<HomeShell> {
     final start = tabs.indexOf(s.settings.startTab);
     _index = start < 0 ? 0 : start;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (s.repo.lastSync == null || DateTime.now().difference(s.repo.lastSync!).inMinutes > 15) {
-        s.repo.refreshAll();
-      }
+      // The repository decides: refresh when the cache is old and keep the Госуслуги
+      // session warm when it has not been renewed for hours.
+      s.repo.onResume();
       if (s.updater.dueForAutoCheck) {
         final u = await s.updater.check();
         if (u != null && mounted) showUpdateDialog(context, u, auto: true);
