@@ -125,14 +125,14 @@ class DmEntry {
   String get key => DatamartStore.keyOf(objType, studentId, intervalId);
 
   Map<String, dynamic> toJson() => {
-        't': objType,
-        's': studentId,
-        'i': intervalId,
-        'h': hash,
-        'st': status,
-        'u': updated?.toIso8601String(),
-        'o': objects,
-      };
+    't': objType,
+    's': studentId,
+    'i': intervalId,
+    'h': hash,
+    'st': status,
+    'u': updated?.toIso8601String(),
+    'o': objects,
+  };
 
   factory DmEntry.fromJson(Map<String, dynamic> j) {
     final e = DmEntry(j['t'] as String? ?? '', j['s'] as String? ?? '', j['i'] as String? ?? '')
@@ -151,12 +151,26 @@ class DmEntry {
 
 class ApplyResult {
   int items = 0;
+  int get successful => items - errors.length;
   int objects = 0;
   final List<String> errors = [];
   final Map<String, String> statuses = {}; // objType → status
 }
 
 String _s(dynamic v) => v == null ? '' : (v is String ? v : '$v');
+
+/// Only completed or current weeks; do not request future marks.
+List<DateTime> gradeMondays(Iterable<StudyPeriod> periods, DateTime now) {
+  final out = <DateTime>{};
+  for (final p in periods) {
+    if (p.start.isAfter(now) || p.days > 370) continue;
+    final last = mondayOf(p.end.isBefore(now) ? p.end : now);
+    for (var d = mondayOf(p.start); !d.isAfter(last); d = d.add(const Duration(days: 7))) {
+      out.add(d);
+    }
+  }
+  return out.toList()..sort((a, b) => b.compareTo(a));
+}
 
 class DatamartStore {
   final Map<String, DmEntry> entries = {};
@@ -176,7 +190,11 @@ class DatamartStore {
   /// Single-item requests to try for final marks (pmarks/ymarks), which the web app
   /// does not ask on the pages we saw. Candidates: the class/year interval, academ_year,
   /// current_year and the main period ids. Rejected ones are retried after [retryAfter].
-  List<Map<String, dynamic>> finalProbes({DateTime? now, Duration retryAfter = const Duration(days: 3), int max = 8}) {
+  List<Map<String, dynamic>> finalProbes({
+    DateTime? now,
+    Duration retryAfter = const Duration(days: 3),
+    int max = 8,
+  }) {
     final sid = requestStudentId;
     if (sid == null) return const [];
     final when = now ?? DateTime.now();
@@ -208,7 +226,27 @@ class DatamartStore {
     return out.take(max).toList();
   }
 
+  void retryWeekly() => failedProbes.removeWhere((key, _) => kWeeklyObjTypes.contains(key.split('|').first));
+
+  bool coolingDown(String type, String interval, DateTime now) {
+    final failed = DateTime.tryParse(failedProbes['$type|$interval'] ?? '');
+    return failed != null && now.difference(failed) < const Duration(hours: 12);
+  }
+
+  bool get marksFailed => failedProbes.keys.any((k) => k.startsWith('student_marks|'));
+
   static String keyOf(String t, String s, String i) => '$t|$s|$i';
+
+  bool acceptsStudent(Iterable<dynamic> messages) {
+    final ids = <String>{
+      for (final entry in entries.values)
+        if (entry.studentId.isNotEmpty) entry.studentId,
+      ?requestStudentId,
+      for (final json in messages)
+        for (final item in itemsIn(json)) _s(item['student_id']),
+    }..remove('');
+    return ids.length <= 1;
+  }
 
   bool get isEmpty => entries.values.every((e) => e.objects.isEmpty);
   bool get hasTemplates => requests.isNotEmpty || studentId != null;
@@ -224,8 +262,8 @@ class DatamartStore {
   Iterable<DmEntry> entriesOf(String objType) => entries.values.where((e) => e.objType == objType);
 
   List<Map<String, dynamic>> objectsOf(String objType) => [
-        for (final e in entriesOf(objType)) ...e.objects.values,
-      ];
+    for (final e in entriesOf(objType)) ...e.objects.values,
+  ];
 
   /// Datamart items found anywhere in a request/response JSON.
   static List<Map<String, dynamic>> itemsIn(dynamic json, {int depth = 0}) {
@@ -253,18 +291,23 @@ class DatamartStore {
   }
 
   /// Remembers a datamart request body sent by the official web app.
+  // Only the three datamart routing fields may be persisted.
+  static Map<String, dynamic> _template(Map it) => {
+    for (final key in const ['obj_type', 'student_id', 'interval_id'])
+      if (it[key] is String || it[key] is num) key: it[key],
+  };
   bool learnRequest(dynamic body) {
     final items = itemsIn(body);
     if (items.isEmpty) return false;
-    final clean = [
-      for (final it in items) {for (final e in it.entries) if (e.key != 'hash') e.key: e.value},
-    ];
+    final clean = [for (final it in items) _template(it)];
     for (final it in clean) {
       final sid = _s(it['student_id']);
       if (sid.isNotEmpty) studentId = sid;
     }
     String sig(List<Map<String, dynamic>> r) =>
-        (r.map((i) => '${i['obj_type']}|${_s(i['student_id'])}|${_s(i['interval_id'])}').toList()..sort()).join(',');
+        (r.map((i) => '${i['obj_type']}|${_s(i['student_id'])}|${_s(i['interval_id'])}').toList()..sort()).join(
+          ',',
+        );
     final s = sig(clean);
     requests.removeWhere((r) => sig(r) == s);
     requests.add(clean);
@@ -294,11 +337,37 @@ class DatamartStore {
   /// Bodies to POST to the datamart now: every stored (obj_type, interval) of a wanted
   /// type with our hash, plus learned requests not stored yet. Never an item without
   /// interval_id for types that need one (the portal answers 400 to the whole batch).
-  List<List<Map<String, dynamic>>> buildRequests({List<String> wanted = kWantedObjTypes, int chunk = 12}) {
+  List<List<Map<String, dynamic>>> buildRequests({
+    List<String> wanted = kWantedObjTypes,
+    int chunk = 12,
+    DateTime? now,
+    bool recentOnly = false,
+  }) {
     final items = <Map<String, dynamic>>[];
     final seen = <String>{};
+    final clock = now ?? DateTime.now();
+    final cutoff = clock.subtract(const Duration(days: 21));
+    final nextDay = clock.subtract(const Duration(days: 1));
+    final weekly = recentOnly ? weekModel : null;
+    final current = weekly == null
+        ? <String>{}
+        : {for (var i = -2; i <= 1; i++) weekly.idFor(mondayOf(clock).add(Duration(days: 7 * i)))};
     void add(String t, dynamic sid, String iid) {
+      if (_s(sid).trim().isEmpty || iid.trim().isEmpty) return;
       final k = keyOf(t, _s(sid), iid);
+      final cached = entries[k];
+      if (kWeeklyObjTypes.contains(t)) {
+        if (coolingDown(t, iid, clock)) return;
+        if (recentOnly &&
+            !current.contains(iid) &&
+            cached != null &&
+            cached.status != 'error' &&
+            (cached.updated?.isAfter(nextDay) ?? false)) {
+          final dates = cached.objects.values.map((obj) => objectDate(t, obj)).whereType<DateTime>();
+          if (dates.isNotEmpty && dates.every((date) => date.isBefore(cutoff))) return;
+        }
+      }
+      if (kFinalObjTypes.contains(t) && (cached?.objects.isEmpty ?? true)) return;
       if (!seen.add(k)) return;
       items.add({
         if (iid.isNotEmpty) 'interval_id': iid,
@@ -316,9 +385,19 @@ class DatamartStore {
       }
     }
     for (final e in entries.values) {
-      if (!wanted.contains(e.objType) || e.status == 'error' || e.studentId.isEmpty) continue;
+      if (!wanted.contains(e.objType) ||
+          (e.status == 'error' && !kWeeklyObjTypes.contains(e.objType)) ||
+          e.studentId.isEmpty) {
+        continue;
+      }
       if (e.intervalId.isEmpty && kFinalObjTypes.contains(e.objType)) continue;
       add(e.objType, e.studentId, e.intervalId);
+    }
+    if (current.isNotEmpty) {
+      items.sort(
+        (a, b) =>
+            (current.contains(a['interval_id']) ? 0 : 1).compareTo(current.contains(b['interval_id']) ? 0 : 1),
+      );
     }
     final out = <List<Map<String, dynamic>>>[];
     for (var i = 0; i < items.length; i += chunk) {
@@ -356,10 +435,7 @@ class DatamartStore {
 
   /// Week interval model learned from what the web app asked (null = unknown shape).
   WeekIntervalModel? get weekModel {
-    final spans = [
-      ...intervalSpans('student_lessons'),
-      ...intervalSpans('student_marks'),
-    ];
+    final spans = [...intervalSpans('student_lessons'), ...intervalSpans('student_marks')];
     return WeekIntervalModel.fit(spans);
   }
 
@@ -398,8 +474,10 @@ class DatamartStore {
       if (status == 'error') {
         res.errors.add('$t: error');
         e.status = 'error';
+        if (kWeeklyObjTypes.contains(t)) failedProbes['$t|$iid'] = when.toIso8601String();
         continue;
       }
+      failedProbes.remove('$t|$iid');
       final newHash = it['hash'] == null ? null : _s(it['hash']);
       if (status == 'snapshot') {
         e.objects.clear();
@@ -435,13 +513,13 @@ class DatamartStore {
   }
 
   Map<String, dynamic> toJson() => {
-        'v': 1,
-        'entries': entries.values.map((e) => e.toJson()).toList(),
-        'requests': requests,
-        'student': studentId,
-        'year': currentYear,
-        'failed': failedProbes,
-      };
+    'v': 1,
+    'entries': entries.values.map((e) => e.toJson()).toList(),
+    'requests': [for (final r in requests) r.map(_template).toList()],
+    'student': studentId,
+    'year': currentYear,
+    'failed': failedProbes,
+  };
 
   static DatamartStore fromJson(Map<String, dynamic> j) {
     final s = DatamartStore();
@@ -453,7 +531,10 @@ class DatamartStore {
     }
     for (final r in (j['requests'] as List? ?? const [])) {
       if (r is List) {
-        s.requests.add([for (final i in r) if (i is Map) Map<String, dynamic>.from(i)]);
+        s.requests.add([
+          for (final i in r)
+            if (i is Map) _template(i),
+        ]);
       }
     }
     s.studentId = j['student'] as String?;
@@ -468,8 +549,10 @@ class DatamartStore {
     final b = StringBuffer();
     b.writeln('Шаблонов запросов: ${requests.length}; student_id: ${studentId == null ? 'нет' : 'есть'}');
     for (final r in requests) {
-      b.writeln('  запрос: ${r.map((i) => '${i['obj_type']}${_s(i['interval_id']).isEmpty ? '' : '[interval]'}'
-          ' {${i.keys.where((k) => k != 'obj_type').join(',')}}').join('; ')}');
+      b.writeln(
+        '  запрос: ${r.map((i) => '${i['obj_type']}${_s(i['interval_id']).isEmpty ? '' : '[interval]'}'
+            ' {${i.keys.where((k) => k != 'obj_type').join(',')}}').join('; ')}',
+      );
     }
     final wm = weekModel;
     b.writeln('  интервалы недель: ${wm == null ? 'модель не найдена' : wm.describe()}');
@@ -477,8 +560,10 @@ class DatamartStore {
     for (final t in kWeeklyObjTypes) {
       final spans = intervalSpans(t)..sort((x, y) => x.first.compareTo(y.first));
       if (spans.isEmpty) continue;
-      b.writeln('  $t по интервалам: ${spans.map((x) => 'id ${x.id.length} цифр/${RegExp(r'^\d+$').hasMatch(x.id) ? 'число' : 'текст'}, '
-          '${x.days} дн., неделя ${(mondayOf(x.first).difference(mon).inDays / 7).round()}, ${x.count} об.').join('; ')}');
+      b.writeln(
+        '  $t по интервалам: ${spans.map((x) => 'id ${x.id.length} цифр/${RegExp(r'^\d+$').hasMatch(x.id) ? 'число' : 'текст'}, '
+            '${x.days} дн., неделя ${(mondayOf(x.first).difference(mon).inDays / 7).round()}, ${x.count} об.').join('; ')}',
+      );
     }
     b.writeln('  итоговые: неудачных проб ${failedProbes.length}, год ${currentYear == null ? 'нет' : 'есть'}');
     final byType = <String, List<DmEntry>>{};
@@ -487,8 +572,10 @@ class DatamartStore {
     }
     for (final t in byType.keys.toList()..sort()) {
       final l = byType[t]!;
-      b.writeln('  $t: интервалов ${l.length}, объектов ${l.fold<int>(0, (a, e) => a + e.objects.length)}, '
-          'статусы ${l.map((e) => e.status).toSet().join('/')}, hash ${l.where((e) => e.hash != null).length}/${l.length}');
+      b.writeln(
+        '  $t: интервалов ${l.length}, объектов ${l.fold<int>(0, (a, e) => a + e.objects.length)}, '
+        'статусы ${l.map((e) => e.status).toSet().join('/')}, hash ${l.where((e) => e.hash != null).length}/${l.length}',
+      );
     }
     return b.toString();
   }
@@ -500,7 +587,11 @@ String? shiftIntervalId(String id, int days) {
   final re = RegExp(r'(\d{4})-(\d{2})-(\d{2})');
   if (!re.hasMatch(id)) return null;
   return id.replaceAllMapped(re, (m) {
-    final d = DateTime(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!)).add(Duration(days: days));
+    final d = DateTime(
+      int.parse(m.group(1)!),
+      int.parse(m.group(2)!),
+      int.parse(m.group(3)!),
+    ).add(Duration(days: days));
     return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   });
 }
@@ -541,48 +632,169 @@ String textOf(dynamic v) {
   if (v is bool) return '';
   if (v is Map) {
     final m = Map<String, dynamic>.from(v);
-    return textOf(pick(m, ['name', 'title', 'short_name', 'full_name', 'value', 'text', 'label', 'description'], depth: 0));
+    return textOf(
+      pick(m, ['name', 'title', 'short_name', 'full_name', 'value', 'text', 'label', 'description'], depth: 0),
+    );
   }
   if (v is List) return v.map(textOf).where((s) => s.isNotEmpty).join('\n');
   return '';
 }
 
 const _subjectKeys = [
-  'subject_name', 'subjectName', 'subject', 'discipline_name', 'discipline', 'subject_title', 'lesson_name',
-  'education_subject', 'course_name', 'course',
+  'subject_name',
+  'subjectName',
+  'subject',
+  'discipline_name',
+  'discipline',
+  'subject_title',
+  'lesson_name',
+  'education_subject',
+  'course_name',
+  'course',
 ];
 const _dateKeys = ['date', 'lesson_date', 'day', 'lesson_day', 'schedule_date', 'event_date', 'date_lesson'];
 const _startKeys = [
-  'start_datetime', 'time_start', 'start_time', 'begin_time', 'lesson_start', 'time_from', 'start', 'begin', 'start_at', 'begin_at',
-  'datetime_from', 'datetime_start', 'start_date_time', 'date_from', 'date_start',
+  'start_datetime',
+  'time_start',
+  'start_time',
+  'begin_time',
+  'lesson_start',
+  'time_from',
+  'start',
+  'begin',
+  'start_at',
+  'begin_at',
+  'datetime_from',
+  'datetime_start',
+  'start_date_time',
+  'date_from',
+  'date_start',
 ];
 const _endKeys = [
-  'end_datetime', 'time_end', 'end_time', 'finish_time', 'lesson_end', 'time_to', 'end', 'finish', 'end_at', 'finish_at', 'datetime_to',
-  'datetime_end', 'end_date_time', 'date_to', 'date_end',
+  'end_datetime',
+  'time_end',
+  'end_time',
+  'finish_time',
+  'lesson_end',
+  'time_to',
+  'end',
+  'finish',
+  'end_at',
+  'finish_at',
+  'datetime_to',
+  'datetime_end',
+  'end_date_time',
+  'date_to',
+  'date_end',
 ];
-const _numberKeys = ['lesson_number', 'number', 'lesson_num', 'num', 'order', 'position', 'lesson_index', 'period_number', 'index'];
-const _topicKeys = ['topic', 'lesson_topic', 'theme', 'topic_name', 'lesson_theme', 'subject_topic', 'topic_title'];
+const _numberKeys = [
+  'lesson_number',
+  'number',
+  'lesson_num',
+  'num',
+  'order',
+  'position',
+  'lesson_index',
+  'period_number',
+  'index',
+];
+const _topicKeys = [
+  'topic',
+  'lesson_topic',
+  'theme',
+  'topic_name',
+  'lesson_theme',
+  'subject_topic',
+  'topic_title',
+];
 const _hwTextKeys = [
-  'description', 'homework_text', 'hometask', 'text', 'content', 'task', 'homework', 'home_work', 'assignment',
-  'value', 'title', 'name', 'comment',
+  'description',
+  'homework_text',
+  'hometask',
+  'text',
+  'content',
+  'task',
+  'homework',
+  'home_work',
+  'assignment',
+  'value',
+  'title',
+  'name',
+  'comment',
 ];
 const _hwDueKeys = [
-  'plan_ready_date', 'ready_date', 'date_to', 'deadline', 'due_date', 'dueDate', 'to_date', 'date_end', 'end_date', 'lesson_date', 'date', 'date_from',
-  'created_at', 'created',
+  'plan_ready_date',
+  'ready_date',
+  'date_to',
+  'deadline',
+  'due_date',
+  'dueDate',
+  'to_date',
+  'date_end',
+  'end_date',
+  'lesson_date',
+  'date',
+  'date_from',
+  'created_at',
+  'created',
 ];
-const _lessonLinkKeys = ['ready_lesson_id', 'lesson_id', 'schedule_id', 'schedule_item_id', 'lesson_uuid', 'lessonId'];
+const _lessonLinkKeys = [
+  'ready_lesson_id',
+  'lesson_id',
+  'schedule_id',
+  'schedule_item_id',
+  'lesson_uuid',
+  'lessonId',
+];
 const _markValueKeys = [
-  'mark_value1', 'mark_value', 'value', 'mark_value', 'mark', 'grade', 'grade_value', 'score', 'result', 'mark_name', 'five_point', 'text',
+  'mark_value1',
+  'mark_value',
+  'value',
+  'mark_value',
+  'mark',
+  'grade',
+  'grade_value',
+  'score',
+  'result',
+  'mark_name',
+  'five_point',
+  'text',
 ];
 const _markWeightKeys = ['weight', 'mark_weight', 'coefficient', 'coef', 'factor', 'mark_coefficient'];
-const _markDateKeys = ['date', 'mark_date', 'lesson_date', 'date_time', 'datetime', 'created_at', 'create_date', 'created'];
+const _markDateKeys = [
+  'date',
+  'mark_date',
+  'lesson_date',
+  'date_time',
+  'datetime',
+  'created_at',
+  'create_date',
+  'created',
+];
 const _markCommentKeys = [
-  'work_type_description', 'work_type_name', 'control_form', 'control_name', 'control_form_name', 'work_type',
-  'type_name', 'form', 'kind',
+  'work_type_description',
+  'work_type_name',
+  'control_form',
+  'control_name',
+  'control_form_name',
+  'work_type',
+  'type_name',
+  'form',
+  'kind',
 ];
 const _periodKeys = [
-  'period_name', 'period', 'interval_name', 'term_name', 'term', 'study_period', 'period_title', 'attestation_period',
-  'interval', 'name_period', 'quarter', 'semester',
+  'period_name',
+  'period',
+  'interval_name',
+  'term_name',
+  'term',
+  'study_period',
+  'period_title',
+  'attestation_period',
+  'interval',
+  'name_period',
+  'quarter',
+  'semester',
 ];
 
 String subjectOf(Map<String, dynamic> m) => textOf(pick(m, _subjectKeys));
@@ -595,8 +807,28 @@ DateTime? _dateFrom(Map<String, dynamic> m, List<String> keys) {
 
 // ───────────────────────── attachments ─────────────────────────
 
-const _urlKeys = ['download_url', 'downloadUrl', 'file_url', 'fileUrl', 'url', 'link', 'href', 'src', 'uri', 'path'];
-const _nameKeys = ['file_name', 'filename', 'fileName', 'original_name', 'originalName', 'display_name', 'name', 'title'];
+const _urlKeys = [
+  'download_url',
+  'downloadUrl',
+  'file_url',
+  'fileUrl',
+  'url',
+  'link',
+  'href',
+  'src',
+  'uri',
+  'path',
+];
+const _nameKeys = [
+  'file_name',
+  'filename',
+  'fileName',
+  'original_name',
+  'originalName',
+  'display_name',
+  'name',
+  'title',
+];
 
 String absMsUrl(String u) {
   final h = u.trim();
@@ -628,10 +860,18 @@ List<Attachment> attachmentsIn(dynamic v, {int depth = 0, bool includeRoot = fal
         break;
       }
     }
-    final rootIsFile = includeRoot &&
+    final rootIsFile =
+        includeRoot &&
         d == 0 &&
         url != null &&
-        (const ['file_name', 'filename', 'fileName', 'download_url', 'file_url', 'original_name'].any(m.containsKey) ||
+        (const [
+              'file_name',
+              'filename',
+              'fileName',
+              'download_url',
+              'file_url',
+              'original_name',
+            ].any(m.containsKey) ||
             RegExp(r'\.[a-zA-Z0-9]{2,5}$').hasMatch(Uri.tryParse(url)?.path ?? ''));
     if (url != null && (d > 0 || rootIsFile)) {
       var name = '';
@@ -751,8 +991,12 @@ class WeekIntervalModel {
     if (step == null) {
       // A single week: epoch seconds / milliseconds of the Monday are recognisable.
       final ms = baseMonday.millisecondsSinceEpoch;
-      if ((base - ms ~/ 1000).abs() <= 2 * 86400) return WeekIntervalModel._('linear', base, baseMonday, 604800, 0, width);
-      if ((base - ms).abs() <= 2 * 86400000) return WeekIntervalModel._('linear', base, baseMonday, 604800000, 0, width);
+      if ((base - ms ~/ 1000).abs() <= 2 * 86400) {
+        return WeekIntervalModel._('linear', base, baseMonday, 604800, 0, width);
+      }
+      if ((base - ms).abs() <= 2 * 86400000) {
+        return WeekIntervalModel._('linear', base, baseMonday, 604800000, 0, width);
+      }
       return null;
     }
     return WeekIntervalModel._('linear', base, baseMonday, step, 0, width);
@@ -770,14 +1014,17 @@ class WeekIntervalModel {
   }
 
   /// No values — for Диагностика.
-  String describe() => kind == 'ymd' ? 'ГГГГММДД (+$dayOffset дн. от пн)' : 'линейная, шаг $step на неделю, $width цифр';
+  String describe() =>
+      kind == 'ymd' ? 'ГГГГММДД (+$dayOffset дн. от пн)' : 'линейная, шаг $step на неделю, $width цифр';
 }
 
 // ───────────────────────── study periods ─────────────────────────
 
 String _periodLabel(Map<String, dynamic> p, int days) {
   final num = textOf(pick(p, const ['period_num', 'num', 'number'], depth: 0));
-  final desc = textOf(pick(p, const ['period_type_description', 'period_type_descrioption', 'period_name', 'name'], depth: 0));
+  final desc = textOf(
+    pick(p, const ['period_type_description', 'period_type_descrioption', 'period_name', 'name'], depth: 0),
+  );
   final low = desc.toLowerCase();
   if (days > 200 || (low.contains('год') && !low.contains('полугод'))) return 'Год';
   if (RegExp(r'\d').hasMatch(desc)) return desc;
@@ -815,14 +1062,16 @@ List<StudyPeriod> parsePeriods(List<Map<String, dynamic>> classes) {
       final id = textOf(p['period_id'] ?? p['id']);
       if (!seen.add('$id|$start|$end')) continue;
       final days = end.difference(start).inDays + 1;
-      out.add(StudyPeriod(
-        id: id,
-        label: _periodLabel(p, days),
-        start: start,
-        end: end,
-        type: textOf(p['period_type_code'] ?? p['period_type_value']),
-        study: p['period_is_study'] != false,
-      ));
+      out.add(
+        StudyPeriod(
+          id: id,
+          label: _periodLabel(p, days),
+          start: start,
+          end: end,
+          type: textOf(p['period_type_code'] ?? p['period_type_value']),
+          study: p['period_is_study'] != false,
+        ),
+      );
     }
   }
   out.sort((a, b) => a.start.compareTo(b.start) != 0 ? a.start.compareTo(b.start) : b.days.compareTo(a.days));
@@ -891,7 +1140,10 @@ Mark? parseMark(Map<String, dynamic> m, {String subject = ''}) {
   final d = parseLooseDateTime(pick(m, _markDateKeys, depth: 1));
   final kind = textOf(pick(m, _markCommentKeys, depth: 1));
   final note = textOf(m['comment']);
-  final comment = [kind, if (note.isNotEmpty && note != kind) note].where((x) => x.isNotEmpty && x != value).join(' · ');
+  final comment = [
+    kind,
+    if (note.isNotEmpty && note != kind) note,
+  ].where((x) => x.isNotEmpty && x != value).join(' · ');
   final subj = subjectOf(m);
   return Mark(
     value: value,
@@ -1086,17 +1338,29 @@ DiaryData buildDiaryFrom({
     final date = _dateFrom(o, _hwDueKeys) ?? target?.date;
     if (target != null && date != null && target.date != date) target = null;
     if (target == null && date != null) {
-      final same = recs.where((r) => r.date == date && normSubject(r.lesson.subject) == normSubject(subject)).toList();
+      final same = recs
+          .where((r) => r.date == date && normSubject(r.lesson.subject) == normSubject(subject))
+          .toList();
       if (same.isNotEmpty) target = same.firstWhere((r) => !r.lesson.hasHomework, orElse: () => same.first);
     }
     if (target != null) {
       final l = target.lesson;
-      final hw = l.homework.isEmpty ? text : (text.isEmpty || l.homework.contains(text) ? l.homework : '${l.homework}\n$text');
+      final hw = l.homework.isEmpty
+          ? text
+          : (text.isEmpty || l.homework.contains(text) ? l.homework : '${l.homework}\n$text');
       final allFiles = [...l.files, ...files.where((f) => !l.files.any((x) => x.url == f.url))];
       target.lesson = l.copyWith(homework: hw, files: allFiles);
     } else if (date != null) {
-      recs.add(_LessonRec('', date,
-          Lesson(subject: subject.isEmpty ? 'Задание' : subject, homework: text, files: files, isLesson: false), '', '', order++));
+      recs.add(
+        _LessonRec(
+          '',
+          date,
+          Lesson(subject: subject.isEmpty ? 'Задание' : subject, homework: text, files: files, isLesson: false),
+          '',
+          '',
+          order++,
+        ),
+      );
     }
   }
 
@@ -1115,15 +1379,16 @@ DiaryData buildDiaryFrom({
     final link = o['lesson_id'] ?? pick(o, _lessonLinkKeys, depth: 0);
     if (link != null) target = byId[textOf(link)];
     if (target == null && m.date != null) {
-      target = recs.where((r) => r.date == m.date && normSubject(r.lesson.subject) == key && r.lesson.isLesson).firstOrNull;
+      target = recs
+          .where((r) => r.date == m.date && normSubject(r.lesson.subject) == key && r.lesson.isLesson)
+          .firstOrNull;
     }
     if (target != null) target.lesson = target.lesson.copyWith(marks: [...target.lesson.marks, m]);
   }
   final subjects = bySubject.entries.map((e) {
     final list = e.value..sort((a, b) => (a.date ?? DateTime(0)).compareTo(b.date ?? DateTime(0)));
     return SubjectMarks(subject: subjectNames[e.key]!, marks: list);
-  }).toList()
-    ..sort((a, b) => a.subject.compareTo(b.subject));
+  }).toList()..sort((a, b) => a.subject.compareTo(b.subject));
 
   // Days.
   final byDate = <DateTime, List<_LessonRec>>{};
@@ -1140,11 +1405,11 @@ DiaryData buildDiaryFrom({
     final d = e.key;
     return Day(
       date: d,
-      title: '${_weekdaysFull[d.weekday - 1]}, ${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}',
+      title:
+          '${_weekdaysFull[d.weekday - 1]}, ${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}',
       lessons: list.map((r) => r.lesson).toList(),
     );
-  }).toList()
-    ..sort((a, b) => a.date.compareTo(b.date));
+  }).toList()..sort((a, b) => a.date.compareTo(b.date));
 
   final allPeriods = parsePeriods(classes);
   final periods = mainPeriods(allPeriods);
@@ -1178,7 +1443,10 @@ FinalsTable? buildFinals({
     if (!headers.contains(period)) headers.add(period);
   }
 
-  final byId = {for (final p in periods) if (p.id.isNotEmpty) p.id: p.label};
+  final byId = {
+    for (final p in periods)
+      if (p.id.isNotEmpty) p.id: p.label,
+  };
   final intervalLabels = <String, String>{};
   for (final o in pmarks) {
     final m = parseMark(o);
@@ -1205,7 +1473,9 @@ FinalsTable? buildFinals({
   final keys = rows.keys.toList()..sort((a, b) => names[a]!.compareTo(names[b]!));
   return FinalsTable(
     headers: allHeaders,
-    rows: [for (final k in keys) FinalsRow(names[k]!, [for (final h in allHeaders) rows[k]![h] ?? ''])],
+    rows: [
+      for (final k in keys) FinalsRow(names[k]!, [for (final h in allHeaders) rows[k]![h] ?? '']),
+    ],
     fetchedAt: DateTime.now(),
   );
 }
@@ -1231,11 +1501,16 @@ String roundedMark(double avg) => (avg + 0.5 + 1e-9).floor().clamp(1, 5).toStrin
 /// разных справочников и часто не совпадают, поэтому незнакомый id не отбрасывает
 /// оценку — тогда четверть определяется по дате оценки.
 List<Mark> marksInPeriod(List<Mark> marks, StudyPeriod period, {Iterable<StudyPeriod> all = const []}) {
-  final known = {for (final p in all) if (p.id.isNotEmpty) p.id};
+  final known = {
+    for (final p in all)
+      if (p.id.isNotEmpty) p.id,
+  };
   return marks
-      .where((m) => m.periodId.isNotEmpty && known.contains(m.periodId)
-          ? m.periodId == period.id
-          : (m.date != null && period.contains(m.date!)))
+      .where(
+        (m) => m.periodId.isNotEmpty && known.contains(m.periodId)
+            ? m.periodId == period.id
+            : (m.date != null && period.contains(m.date!)),
+      )
       .toList();
 }
 

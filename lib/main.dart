@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show PlatformInAppWebViewController;
 
 import 'services.dart';
 import 'ui/home_shell.dart';
@@ -10,14 +11,59 @@ import 'ui/theme.dart';
 /// Wallpaper accent colour (Material You) from the platform, Android 12+.
 Color? systemAccent;
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await Services.create();
+  PlatformInAppWebViewController.debugLoggingSettings.enabled = false;
+  runApp(const _Startup());
+}
+
+Future<void> _accent() async {
   try {
-    final v = await const MethodChannel('dnevnik/system').invokeMethod<int>('accentColor');
+    final v = await const MethodChannel(
+      'dnevnik/system',
+    ).invokeMethod<int>('accentColor').timeout(const Duration(milliseconds: 400));
     if (v != null) systemAccent = Color(v);
-  } catch (_) {}
-  runApp(const DnevnikApp());
+  } catch (_) {
+    /* Material seed fallback. */
+  }
+}
+
+class _Startup extends StatefulWidget {
+  const _Startup();
+  @override
+  State<_Startup> createState() => _StartupState();
+}
+
+class _StartupState extends State<_Startup> {
+  Future<void> _start() async {
+    await Future.wait<void>([_accent(), Services.create().then<void>((_) {})]);
+  }
+
+  late Future<void> _ready = _start();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<void>(
+    future: _ready,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.done && !snapshot.hasError) return const DnevnikApp();
+      // No personal data is built until RootGate has checked the local lock.
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        darkTheme: ThemeData.dark(),
+        home: Scaffold(
+          body: Center(
+            child: snapshot.hasError
+                ? FilledButton(
+                    onPressed: () => setState(() {
+                      _ready = _start();
+                    }),
+                    child: const Text('Не удалось открыть дневник. Повторить'),
+                  )
+                : const Icon(Icons.menu_book_rounded, size: 64),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class DnevnikApp extends StatelessWidget {
@@ -77,6 +123,7 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      s.repo.onPause();
       _pausedAt ??= DateTime.now();
     } else if (state == AppLifecycleState.resumed) {
       s.repo.onResume();
@@ -103,7 +150,7 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
         if (_locked && s.settings.lockEnabled) {
           return LockScreen(onUnlocked: () => setState(() => _locked = false));
         }
-        if (!s.repo.loggedIn) return const LoginIntro();
+        if (!s.repo.canReadDiary) return const LoginIntro();
         return const HomeShell();
       },
     );

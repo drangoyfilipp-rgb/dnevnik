@@ -1,9 +1,9 @@
-import 'dart:convert';
+import '../core/attachments.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
+
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,36 +11,6 @@ import '../core/diagnostics.dart';
 import '../core/models.dart';
 import '../core/net.dart';
 import '../services.dart';
-
-/// Download index: url → saved path (so a second tap opens instantly, offline too).
-class FileIndex {
-  static Map<String, String>? _map;
-  static Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/files.json');
-
-  static Future<Map<String, String>> load() async {
-    if (_map != null) return _map!;
-    try {
-      final f = await _file();
-      _map = await f.exists() ? Map<String, String>.from(jsonDecode(await f.readAsString()) as Map) : {};
-    } catch (_) {
-      _map = {};
-    }
-    return _map!;
-  }
-
-  static Future<void> put(String url, String path) async {
-    final m = await load();
-    m[url] = path;
-    await (await _file()).writeAsString(jsonEncode(m));
-  }
-
-  static Future<File?> existing(String url) async {
-    final p = (await load())[url];
-    if (p == null) return null;
-    final f = File(p);
-    return await f.exists() && await f.length() > 0 ? f : null;
-  }
-}
 
 class FileActions {
   static final ValueNotifier<Map<String, double>> progress = ValueNotifier({});
@@ -51,25 +21,37 @@ class FileActions {
       final have = await FileIndex.existing(a.url);
       if (have != null) return have;
     }
-    progress.value = {...progress.value, a.url: 0};
     final repo = Services.I.repo;
+    if (!repo.loggedIn || repo.sessionExpired) {
+      messenger?.showSnackBar(const SnackBar(content: Text('Войдите, чтобы скачать файл.')));
+      return null;
+    }
+    final origin = repo.client;
+    progress.value = {...progress.value, a.url: 0};
     try {
       final dir = await repo.filesDir();
-      Future<File> go() => repo.client.download(a.url, dir, fallbackName: a.name, onProgress: (got, total) {
-            progress.value = {...progress.value, a.url: total == null ? -1 : got / total};
-          });
-      File f;
-      try {
-        f = await go();
-      } on SessionExpired {
-        if (!await repo.reloginSilently()) rethrow;
-        f = await go();
+      if (origin != repo.client) return null;
+      Future<File> go() => origin.download(
+        a.url,
+        dir,
+        fallbackName: a.name,
+        onProgress: (got, total) {
+          progress.value = {...progress.value, a.url: total == null ? -1 : got / total};
+        },
+      );
+      final f = await go();
+      if (origin != repo.client) {
+        if (await f.exists()) await f.delete();
+        return null;
       }
       await FileIndex.put(a.url, f.path);
       return f;
     } on SessionExpired {
+      if (origin != repo.client) return null;
       repo.markSessionExpired();
-      messenger?.showSnackBar(const SnackBar(content: Text('Сессия Госуслуг истекла — войдите снова, чтобы скачать файл')));
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Сессия Госуслуг истекла — войдите снова, чтобы скачать файл')),
+      );
     } on NotJson {
       // A web page rather than a file (e.g. a link to an online resource): open it in the browser.
       await launchUrl(Uri.parse(a.url), mode: LaunchMode.externalApplication);
@@ -93,10 +75,14 @@ class FileActions {
     if (f == null) return;
     final r = await OpenFilex.open(f.path);
     if (r.type != ResultType.done) {
-      messenger?.showSnackBar(SnackBar(
-        content: Text(r.type == ResultType.noAppToOpen ? 'Нет приложения для этого файла' : 'Не открылся: ${r.message}'),
-        action: SnackBarAction(label: 'Поделиться', onPressed: () => shareFiles(context, [a])),
-      ));
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            r.type == ResultType.noAppToOpen ? 'Нет приложения для этого файла' : 'Не открылся: ${r.message}',
+          ),
+          action: SnackBarAction(label: 'Поделиться', onPressed: () => shareFiles(context, [a])),
+        ),
+      );
     }
   }
 
@@ -142,7 +128,10 @@ class AttachmentChip extends StatelessWidget {
           avatar: p == null
               ? Icon(fileIcon(file.name), size: 18)
               : SizedBox(
-                  width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, value: p < 0 ? null : p)),
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, value: p < 0 ? null : p),
+                ),
           label: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 230),
             child: Text(file.name, overflow: TextOverflow.ellipsis),
@@ -160,13 +149,17 @@ class AttachmentRow extends StatelessWidget {
   final List<Attachment> files;
   @override
   Widget build(BuildContext context) {
-    return Wrap(spacing: 6, runSpacing: 4, children: [
-      for (final f in files)
-        GestureDetector(
-          onLongPress: () => FileActions.shareFiles(context, [f]),
-          child: AttachmentChip(file: f),
-        ),
-    ]);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final f in files)
+          GestureDetector(
+            onLongPress: () => FileActions.shareFiles(context, [f]),
+            child: AttachmentChip(file: f),
+          ),
+      ],
+    );
   }
 }
 
@@ -183,7 +176,11 @@ class _DownloadedFilesScreenState extends State<DownloadedFilesScreen> {
   Future<List<File>> _list() async {
     final dir = await Services.I.repo.filesDir();
     if (!await dir.exists()) return [];
-    final list = await dir.list().where((e) => e is File && !e.path.split('/').last.startsWith('.')).cast<File>().toList();
+    final list = await dir
+        .list(recursive: true, followLinks: false)
+        .where((e) => e is File && !e.path.split('/').last.startsWith('.'))
+        .cast<File>()
+        .toList();
     list.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
     return list;
   }
@@ -196,34 +193,43 @@ class _DownloadedFilesScreenState extends State<DownloadedFilesScreen> {
         future: _files,
         builder: (context, snap) {
           final files = snap.data ?? const <File>[];
-          if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-          if (files.isEmpty) {
-            return const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('Пока ничего не скачано')));
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
           }
-          return ListView(children: [
-            for (final f in files)
-              ListTile(
-                leading: Icon(fileIcon(f.path)),
-                title: Text(f.path.split('/').last),
-                subtitle: Text('${(f.lengthSync() / 1024).ceil()} КБ'),
-                onTap: () => OpenFilex.open(f.path),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                    tooltip: 'Поделиться',
-                    icon: const Icon(Icons.share_outlined),
-                    onPressed: () => SharePlus.instance.share(ShareParams(files: [XFile(f.path)])),
+          if (files.isEmpty) {
+            return const Center(
+              child: Padding(padding: EdgeInsets.all(32), child: Text('Пока ничего не скачано')),
+            );
+          }
+          return ListView(
+            children: [
+              for (final f in files)
+                ListTile(
+                  leading: Icon(fileIcon(f.path)),
+                  title: Text(f.path.split('/').last),
+                  subtitle: Text('${(f.lengthSync() / 1024).ceil()} КБ'),
+                  onTap: () => OpenFilex.open(f.path),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Поделиться',
+                        icon: const Icon(Icons.share_outlined),
+                        onPressed: () => SharePlus.instance.share(ShareParams(files: [XFile(f.path)])),
+                      ),
+                      IconButton(
+                        tooltip: 'Удалить',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () async {
+                          await f.delete();
+                          setState(() => _files = _list());
+                        },
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    tooltip: 'Удалить',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      await f.delete();
-                      setState(() => _files = _list());
-                    },
-                  ),
-                ]),
-              ),
-          ]);
+                ),
+            ],
+          );
         },
       ),
     );

@@ -1,5 +1,20 @@
 import 'package:flutter/material.dart';
 
+double contrastRatio(Color a, Color b) {
+  final x = a.computeLuminance() + 0.05, y = b.computeLuminance() + 0.05;
+  return x > y ? x / y : y / x;
+}
+
+Color readableOn(Color background, {Color? preferred}) {
+  if (preferred != null && contrastRatio(preferred, background) >= 4.5) return preferred;
+  return contrastRatio(Colors.black, background) >= contrastRatio(Colors.white, background)
+      ? Colors.black
+      : Colors.white;
+}
+
+Color tintSurface(ColorScheme scheme, Color tint) =>
+    Color.alphaBlend(tint.withValues(alpha: 0.13), scheme.surfaceContainerLow);
+
 /// Semantic colours the Material scheme has no slot for: mark colours, the hero
 /// gradient and accents. Falls back to a scheme-derived palette when a widget is
 /// rendered without the app theme (for example in widget tests).
@@ -27,13 +42,18 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   factory AppPalette.fromScheme(ColorScheme c) {
     final dark = c.brightness == Brightness.dark;
+    final end = Color.lerp(c.primary, c.tertiary, 0.62)!;
+    final ink = readableOn(c.primary);
+    final blend = contrastRatio(ink, end) >= 4.5 && contrastRatio(ink, Color.lerp(c.primary, end, 0.5)!) >= 4.5
+        ? end
+        : c.primary;
     return AppPalette(
       mark5: dark ? const Color(0xFF3DD68C) : const Color(0xFF0E9F5B),
       mark4: dark ? const Color(0xFF7AB8FF) : const Color(0xFF1B6EE5),
       mark3: dark ? const Color(0xFFFFBE4D) : const Color(0xFFD17D00),
       mark2: dark ? const Color(0xFFFF8A8A) : const Color(0xFFD93A3F),
       muted: c.onSurfaceVariant,
-      hero: [c.primary, Color.lerp(c.primary, c.tertiary, 0.62)!],
+      hero: [c.primary, blend],
       success: dark ? const Color(0xFF3DD68C) : const Color(0xFF0E9F5B),
       warning: dark ? const Color(0xFFFFBE4D) : const Color(0xFFD17D00),
     );
@@ -46,7 +66,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   /// Tint for a mark: 5 green, 4 blue, 3 amber, below 3 red, non-numeric muted.
   /// Текст поверх градиента [hero]: белый на тёмном, почти чёрный на светлом.
-  Color get onHero => hero.first.computeLuminance() > 0.45 ? Colors.black87 : Colors.white;
+  Color get onHero => readableOn(hero.first);
 
   Color forMark(int? n) {
     if (n == null) return muted;
@@ -68,24 +88,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
     List<Color>? hero,
     Color? success,
     Color? warning,
-  }) =>
-      AppPalette(
-        mark5: mark5 ?? this.mark5,
-        mark4: mark4 ?? this.mark4,
-        mark3: mark3 ?? this.mark3,
-        mark2: mark2 ?? this.mark2,
-        muted: muted ?? this.muted,
-        hero: hero ?? this.hero,
-        success: success ?? this.success,
-        warning: warning ?? this.warning,
-      );
+  }) => AppPalette(
+    mark5: mark5 ?? this.mark5,
+    mark4: mark4 ?? this.mark4,
+    mark3: mark3 ?? this.mark3,
+    mark2: mark2 ?? this.mark2,
+    muted: muted ?? this.muted,
+    hero: hero ?? this.hero,
+    success: success ?? this.success,
+    warning: warning ?? this.warning,
+  );
 
   @override
   AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
     if (other is! AppPalette) return this;
     List<Color> lerpList(List<Color> a, List<Color> b) => [
-          for (var i = 0; i < a.length; i++) Color.lerp(a[i], b[i.clamp(0, b.length - 1)], t)!,
-        ];
+      for (var i = 0; i < a.length; i++) Color.lerp(a[i], b[i.clamp(0, b.length - 1)], t)!,
+    ];
     return AppPalette(
       mark5: Color.lerp(mark5, other.mark5, t)!,
       mark4: Color.lerp(mark4, other.mark4, t)!,
@@ -107,7 +126,7 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
     brightness: scheme.brightness,
     visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
   );
-  final outline = scheme.outlineVariant.withValues(alpha: 0.55);
+  final outline = scheme.outlineVariant.withValues(alpha: 0.45);
   final cardShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(20),
     side: BorderSide(color: outline),
@@ -117,6 +136,9 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
     headlineSmall: base.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.3),
     titleLarge: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.2),
     titleMedium: base.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+    bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.42),
+    bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 13, height: 1.38),
+    labelSmall: base.textTheme.labelSmall?.copyWith(fontSize: 12, height: 1.25, fontWeight: FontWeight.w600),
     labelLarge: base.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
   );
 
@@ -149,9 +171,7 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
       surfaceTintColor: Colors.transparent,
       indicatorColor: scheme.secondaryContainer,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      labelTextStyle: WidgetStatePropertyAll(
-        text.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-      ),
+      labelTextStyle: WidgetStatePropertyAll(text.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -207,9 +227,7 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
       backgroundColor: scheme.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
       showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
@@ -221,14 +239,8 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
       filled: true,
       fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide.none,
-      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: scheme.primary, width: 1.4),
@@ -237,10 +249,7 @@ ThemeData buildAppTheme(ColorScheme scheme, {required bool compact}) {
     dividerTheme: DividerThemeData(color: outline, thickness: 1, space: 1),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: scheme.primary),
     tooltipTheme: TooltipThemeData(
-      decoration: BoxDecoration(
-        color: scheme.inverseSurface,
-        borderRadius: BorderRadius.circular(10),
-      ),
+      decoration: BoxDecoration(color: scheme.inverseSurface, borderRadius: BorderRadius.circular(10)),
       textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
     ),
   );

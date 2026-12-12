@@ -3,7 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'diagnostics.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'myschool.dart';
+
+Future<dynamic> decodeResponse(String text) async =>
+    text.length < 48 * 1024 ? jsonDecode(text) : await compute(_parseJson, text);
+dynamic _parseJson(String text) => jsonDecode(text);
 
 class SessionExpired implements Exception {
   @override
@@ -141,7 +146,7 @@ class MsClient {
     final client = _client();
     final sw = Stopwatch()..start();
     try {
-      for (var attempt = 0;; attempt++) {
+      for (var attempt = 0; ; attempt++) {
         final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 25));
         _setHeaders(req, uri);
         if (body != null) {
@@ -153,7 +158,9 @@ class MsClient {
         final res = await req.close().timeout(const Duration(seconds: 60));
         _absorb(res);
         final text = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 60));
-        Diagnostics.instance.add('$method ${maskApiPath(uri.path)} → ${res.statusCode}, ${text.length} б, ${sw.elapsedMilliseconds} мс');
+        Diagnostics.instance.add(
+          '$method ${maskApiPath(uri.path)} → ${res.statusCode}, ${text.length} б, ${sw.elapsedMilliseconds} мс',
+        );
         if (res.statusCode == 401) throw SessionExpired();
         if (res.statusCode == 202 && attempt < 8) {
           await Future<void>.delayed(Duration(milliseconds: 800 + 700 * attempt));
@@ -166,7 +173,7 @@ class MsClient {
         }
         dynamic parsed;
         try {
-          parsed = text.isEmpty ? null : jsonDecode(text);
+          parsed = text.isEmpty ? null : await decodeResponse(text);
         } catch (_) {
           throw NotJson(res.statusCode, uri.path);
         }
@@ -183,7 +190,9 @@ class MsClient {
   Future<bool> probe() async {
     final client = _client()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(Uri.parse('$kMsOrigin${kMsApiPrefix}v1/current_year')).timeout(const Duration(seconds: 10));
+      final req = await client
+          .getUrl(Uri.parse('$kMsOrigin${kMsApiPrefix}v1/current_year'))
+          .timeout(const Duration(seconds: 10));
       req.followRedirects = false;
       final res = await req.close().timeout(const Duration(seconds: 10));
       await res.drain<void>();
@@ -222,8 +231,12 @@ class MsClient {
   }
 
   /// Downloads [url] into [dir]. Returns the saved file (original name when the server gives one).
-  Future<File> download(String url, Directory dir,
-      {required String fallbackName, void Function(int received, int? total)? onProgress}) async {
+  Future<File> download(
+    String url,
+    Directory dir, {
+    required String fallbackName,
+    void Function(int received, int? total)? onProgress,
+  }) async {
     final uri = Uri.parse(absMsUrl(url));
     final client = _client();
     try {
@@ -243,21 +256,14 @@ class MsClient {
         await res.drain<void>();
         throw NotJson(415, uri.path);
       }
-      await dir.create(recursive: true);
-      final tmp = File('${dir.path}/.$name.part');
-      final sink = tmp.openWrite();
-      var got = 0;
-      final total = res.contentLength > 0 ? res.contentLength : null;
-      await for (final chunk in res) {
-        sink.add(chunk);
-        got += chunk.length;
-        onProgress?.call(got, total);
-      }
-      await sink.close();
-      final target = File('${dir.path}/$name');
-      if (await target.exists()) await target.delete();
-      final saved = await tmp.rename(target.path);
-      Diagnostics.instance.add('Файл ${maskApiPath(uri.toString())} → $got б');
+      final saved = await saveAttachment(
+        dir,
+        name,
+        res,
+        expected: res.contentLength > 0 ? res.contentLength : null,
+        onProgress: onProgress,
+      );
+      Diagnostics.instance.add('Файл скачан');
       return saved;
     } finally {
       client.close();
@@ -265,16 +271,51 @@ class MsClient {
   }
 
   String? _extForMime(String m) => const {
-        'application/pdf': 'pdf',
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'application/msword': 'doc',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-        'application/vnd.ms-powerpoint': 'ppt',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-        'application/vnd.ms-excel': 'xls',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-        'application/zip': 'zip',
-        'text/plain': 'txt',
-      }[m];
+    'application/pdf': 'pdf',
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/zip': 'zip',
+    'text/plain': 'txt',
+  }[m];
+}
+
+/// A unique folder keeps the display name intact even for simultaneous downloads.
+Future<File> saveAttachment(
+  Directory dir,
+  String name,
+  Stream<List<int>> bytes, {
+  int? expected,
+  void Function(int, int?)? onProgress,
+}) async {
+  await dir.create(recursive: true);
+  final bucket = await dir.createTemp('attachment-');
+  try {
+    final filename = safeFileName(name);
+    if (filename == '.' || filename == '..') throw const FormatException();
+    final tmp = File('${bucket.path}/.partial');
+    final sink = tmp.openWrite();
+    var got = 0;
+    try {
+      await sink.addStream(
+        bytes.map((part) {
+          got += part.length;
+          onProgress?.call(got, expected);
+          return part;
+        }),
+      );
+    } finally {
+      await sink.close();
+    }
+    if (got == 0 || (expected != null && expected != got)) throw const FormatException('Неполный файл');
+    return await tmp.rename('${bucket.path}/$filename');
+  } catch (_) {
+    if (await bucket.exists()) await bucket.delete(recursive: true);
+    rethrow;
+  }
 }

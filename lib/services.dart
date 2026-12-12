@@ -21,9 +21,8 @@ class Services {
     final settings = AppSettings();
     await settings.load();
     final repo = Repo(settings);
-    await repo.init();
     final lock = LockService();
-    await lock.load();
+    await Future.wait([repo.init(), lock.load()]);
     I = Services._(settings, repo, lock, Updater(settings));
     return I;
   }

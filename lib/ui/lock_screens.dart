@@ -18,67 +18,63 @@ class PinPad extends StatelessWidget {
     final t = Theme.of(context).textTheme;
 
     Widget key(String d) => SizedBox(
-          width: 84,
-          height: 72,
-          child: Center(
-            child: Material(
-              color: c.surfaceContainerHigh.withValues(alpha: 0.65),
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  onDigit(d);
-                },
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: Center(
-                    child: Text(d, style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+      width: 84,
+      height: 72,
+      child: Center(
+        child: Material(
+          color: c.surfaceContainerHigh.withValues(alpha: 0.65),
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onDigit(d);
+            },
+            child: SizedBox(
+              width: 64,
+              height: 64,
+              child: Center(
+                child: Text(d, style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final row in const [
+          ['1', '2', '3'],
+          ['4', '5', '6'],
+          ['7', '8', '9'],
+        ])
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: row.map(key).toList()),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(width: 84, height: 72, child: Center(child: extra ?? const SizedBox(width: 64, height: 64))),
+            key('0'),
+            SizedBox(
+              width: 84,
+              height: 72,
+              child: Center(
+                child: IconButton(
+                  onPressed: onBackspace,
+                  icon: const Icon(Icons.backspace_outlined),
+                  tooltip: 'Стереть',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(56, 56),
+                    foregroundColor: c.onSurfaceVariant,
                   ),
                 ),
               ),
             ),
-          ),
-        );
-
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final row in const [
-        ['1', '2', '3'],
-        ['4', '5', '6'],
-        ['7', '8', '9'],
-      ])
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: row.map(key).toList()),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        SizedBox(
-          width: 84,
-          height: 72,
-          child: Center(
-            child: extra ??
-                const SizedBox(
-                  width: 64,
-                  height: 64,
-                ),
-          ),
+          ],
         ),
-        key('0'),
-        SizedBox(
-          width: 84,
-          height: 72,
-          child: Center(
-            child: IconButton(
-              onPressed: onBackspace,
-              icon: const Icon(Icons.backspace_outlined),
-              tooltip: 'Стереть',
-              style: IconButton.styleFrom(
-                minimumSize: const Size(56, 56),
-                foregroundColor: c.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ),
-      ]),
-    ]);
+      ],
+    );
   }
 }
 
@@ -104,10 +100,7 @@ class PinDots extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: i < length ? (error ? c.error : c.primary) : Colors.transparent,
-            border: Border.all(
-              color: error ? c.error : (i < length ? c.primary : c.outline),
-              width: 1.5,
-            ),
+            border: Border.all(color: error ? c.error : (i < length ? c.primary : c.outline), width: 1.5),
           ),
         ),
       ),
@@ -130,11 +123,7 @@ class _LockBackground extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            palette.hero.first.withValues(alpha: 0.16),
-            c.surface,
-            c.surface,
-          ],
+          colors: [palette.hero.first.withValues(alpha: 0.16), c.surface, c.surface],
           stops: const [0, 0.45, 1],
         ),
       ),
@@ -208,37 +197,45 @@ class _LockScreenState extends State<LockScreen> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const SoftIcon(Icons.menu_book_rounded, size: 64, radius: 20),
-                const SizedBox(height: 18),
-                Text('Дневник', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                Text('Введите код, чтобы продолжить',
-                    style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
-                const SizedBox(height: 26),
-                PinDots(length: _pin.length, error: _error),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 22,
-                  child: _error
-                      ? Text(_fails >= 3 ? 'Неверный код. Забыли — переустановите приложение' : 'Неверный код',
-                          style: TextStyle(color: c.error))
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                PinPad(
-                  onDigit: _digit,
-                  onBackspace: () => setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1)),
-                  extra: _bioAvailable
-                      ? IconButton(
-                          onPressed: _bio,
-                          icon: const Icon(Icons.fingerprint, size: 28),
-                          tooltip: 'Отпечаток',
-                          style: IconButton.styleFrom(foregroundColor: c.primary),
-                        )
-                      : null,
-                ),
-              ]),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SoftIcon(Icons.menu_book_rounded, size: 64, radius: 20),
+                  const SizedBox(height: 18),
+                  Text('Дневник', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  Text('Введите код, чтобы продолжить', style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+                  const SizedBox(height: 26),
+                  PinDots(length: _pin.length, error: _error),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 22),
+                    child: _error
+                        ? Text(
+                            _fails >= 3
+                                ? 'Забыли код? Переустановка удалит дневник и файлы на этом устройстве.'
+                                : 'Неверный код',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: c.error),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  PinPad(
+                    onDigit: _digit,
+                    onBackspace: () =>
+                        setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1)),
+                    extra: _bioAvailable
+                        ? IconButton(
+                            onPressed: _bio,
+                            icon: const Icon(Icons.fingerprint, size: 28),
+                            tooltip: 'Отпечаток',
+                            style: IconButton.styleFrom(foregroundColor: c.primary),
+                          )
+                        : null,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -317,42 +314,52 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.firstRun) ...[
-                  const SoftIcon(Icons.shield_rounded, size: 60, radius: 18),
-                  const SizedBox(height: 14),
-                  Text('Дневник', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  Text('Придумайте код из 4–6 цифр — он защитит оценки и сообщения, если телефон возьмёт кто-то другой.',
-                      textAlign: TextAlign.center, style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
-                  const SizedBox(height: 20),
-                ],
-                Text(_first == null ? 'Новый код' : 'Повторите код', style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 14),
-                PinDots(length: _pin.length, error: _error),
-                SizedBox(
-                  height: 24,
-                  child: _error ? Text('Коды не совпали', style: TextStyle(color: c.error)) : null,
-                ),
-                const SizedBox(height: 8),
-                PinPad(
-                  onDigit: _digit,
-                  onBackspace: () => setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1)),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: 200,
-                  child: FilledButton(onPressed: validPin(_pin) ? _next : null, child: const Text('Далее')),
-                ),
-                if (widget.firstRun)
-                  TextButton(
-                    onPressed: () async {
-                      await s.settings.update((x) => x.lockEnabled = false);
-                      widget.onDone();
-                    },
-                    child: const Text('Не использовать код (можно включить в Настройках)'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.firstRun) ...[
+                    const SoftIcon(Icons.shield_rounded, size: 60, radius: 18),
+                    const SizedBox(height: 14),
+                    Text('Дневник', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Придумайте код из 4–6 цифр — он защитит оценки и сообщения, если телефон возьмёт кто-то другой.',
+                      textAlign: TextAlign.center,
+                      style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                  Text(
+                    _first == null ? 'Новый код' : 'Повторите код',
+                    style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                   ),
-              ]),
+                  const SizedBox(height: 14),
+                  PinDots(length: _pin.length, error: _error),
+                  SizedBox(
+                    height: 24,
+                    child: _error ? Text('Коды не совпали', style: TextStyle(color: c.error)) : null,
+                  ),
+                  const SizedBox(height: 8),
+                  PinPad(
+                    onDigit: _digit,
+                    onBackspace: () =>
+                        setState(() => _pin = _pin.isEmpty ? '' : _pin.substring(0, _pin.length - 1)),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: 200,
+                    child: FilledButton(onPressed: validPin(_pin) ? _next : null, child: const Text('Далее')),
+                  ),
+                  if (widget.firstRun)
+                    TextButton(
+                      onPressed: () async {
+                        await s.settings.update((x) => x.lockEnabled = false);
+                        widget.onDone();
+                      },
+                      child: const Text('Не использовать код (можно включить в Настройках)'),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

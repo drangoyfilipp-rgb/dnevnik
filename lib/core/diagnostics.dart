@@ -54,13 +54,20 @@ class Diagnostics extends ChangeNotifier {
   }
 
   void error(String where, Object e) {
-    lastError = '$where: $e';
+    lastError = '$where: ${e.runtimeType}';
     lastErrorAt = DateTime.now();
-    add('ОШИБКА $where: $e');
+    add('ОШИБКА $lastError');
   }
 
-  void api(String method, String url, int status, dynamic request, dynamic response,
-      {String via = 'app', Iterable<String> headerNames = const []}) {
+  void api(
+    String method,
+    String url,
+    int status,
+    dynamic request,
+    dynamic response, {
+    String via = 'app',
+    Iterable<String> headerNames = const [],
+  }) {
     final path = maskApiPath(url);
     final types = DatamartStore.itemsIn(request).map((i) => '${i['obj_type']}').toSet().toList()..sort();
     final key = '$via $method $path ${types.join(',')}';
@@ -81,7 +88,9 @@ class Diagnostics extends ChangeNotifier {
     final b = StringBuffer('Дневник — диагностика\n');
     if (appVersion.isNotEmpty) b.writeln('Версия: $appVersion');
     b.writeln('Время: ${DateTime.now().toIso8601String()}');
-    b.writeln('Последняя ошибка: ${lastError ?? 'нет'}${lastErrorAt == null ? '' : ' (${lastErrorAt!.toIso8601String()})'}');
+    b.writeln(
+      'Последняя ошибка: ${lastError ?? 'нет'}${lastErrorAt == null ? '' : ' (${lastErrorAt!.toIso8601String()})'}',
+    );
     if (state.isNotEmpty) b.writeln(state);
     b.writeln('\nЖурнал:');
     for (final e in log.reversed.take(120)) {

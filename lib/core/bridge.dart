@@ -2,7 +2,7 @@
 //  * a document-start user script that reports every /api/myschool/ call of the
 //    official web app (method, url, body, headers, status, response) to Dart;
 //  * copying the portal cookies (incl. httpOnly) + UA from the WebView;
-//  * a headless WebView run used for silent re-login and as the data fallback.
+//  * only the visible sign-in flow; never start a hidden browser.
 
 import 'dart:async';
 import 'dart:collection';
@@ -10,9 +10,9 @@ import 'dart:convert';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'diagnostics.dart';
 import 'myschool.dart';
-import 'session.dart';
 
 const String kBridgeHandler = 'dnevnikApi';
 
@@ -93,8 +93,8 @@ const String kBridgeJs = r'''
 ''';
 
 UnmodifiableListView<UserScript> bridgeScripts() => UnmodifiableListView([
-      UserScript(source: kBridgeJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, forMainFrameOnly: false),
-    ]);
+  UserScript(source: kBridgeJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, forMainFrameOnly: false),
+]);
 
 /// One API call captured inside the WebView.
 class WebCapture {
@@ -109,20 +109,30 @@ class WebCapture {
   String get path => Uri.tryParse(url)?.path ?? url;
   bool get isDatamart => method == 'POST' && path.endsWith('/v1/datamart');
 
-  dynamic get requestJson {
+  late final dynamic requestJson = _decode(requestBody);
+  late final dynamic responseJson = _decode(responseText);
+  static dynamic _decode(String? text) {
+    if (text == null || text.isEmpty) return null;
     try {
-      return requestBody == null || requestBody!.isEmpty ? null : jsonDecode(requestBody!);
-    } catch (_) {
+      return jsonDecode(text);
+    } on FormatException {
       return null;
     }
   }
 
-  dynamic get responseJson {
-    try {
-      return responseText == null || responseText!.isEmpty ? null : jsonDecode(responseText!);
-    } catch (_) {
-      return null;
+  static WebCapture? _parsed(dynamic message) {
+    final capture = parse(message);
+    if (capture != null) {
+      // Force lazy fields before crossing back to the UI isolate.
+      capture.requestJson;
+      capture.responseJson;
     }
+    return capture;
+  }
+
+  static Future<WebCapture?> parseAsync(dynamic message) async {
+    if (message is String && message.length >= 48 * 1024) return compute(_parsed, message);
+    return _parsed(message);
   }
 
   static WebCapture? parse(dynamic arg) {
@@ -153,22 +163,36 @@ class Bridge {
   static final StreamController<WebCapture> _events = StreamController.broadcast();
   static Stream<WebCapture> get events => _events.stream;
 
-  static void attach(InAppWebViewController c) {
+  static void attach(InAppWebViewController c, {required bool Function() active}) {
+    // Keep event order even if parsing a large response takes longer.
+    Future<void> queue = Future.value();
     c.addJavaScriptHandler(
       handlerName: kBridgeHandler,
       callback: (args) {
-        if (args.isEmpty) return null;
-        final cap = WebCapture.parse(args.first);
-        if (cap == null || !cap.url.contains(kMsApiPrefix)) return null;
-        Diagnostics.instance.add('WebView ${cap.method} ${maskApiPath(cap.url)} → ${cap.status}');
-        Diagnostics.instance.api(cap.method, cap.url, cap.status, cap.requestJson, cap.responseJson,
-            via: 'webview', headerNames: cap.headers.keys);
-        try {
-          onCapture?.call(cap);
-        } catch (e) {
-          Diagnostics.instance.error('перехват', e);
-        }
-        _events.add(cap);
+        if (!active() || args.isEmpty) return null;
+        final message = args.first;
+        queue = queue
+            .then<void>((_) async {
+              if (!active()) return;
+              final cap = await WebCapture.parseAsync(message);
+              if (!active() || cap == null || !cap.url.contains(kMsApiPrefix)) return;
+              Diagnostics.instance.add('WebView ${cap.method} ${maskApiPath(cap.url)} → ${cap.status}');
+              Diagnostics.instance.api(
+                cap.method,
+                cap.url,
+                cap.status,
+                cap.requestJson,
+                cap.responseJson,
+                via: 'webview',
+              );
+              try {
+                onCapture?.call(cap);
+              } catch (e) {
+                Diagnostics.instance.error('перехват', e);
+              }
+              _events.add(cap);
+            })
+            .catchError((Object e) => Diagnostics.instance.error('разбор', e));
         return null;
       },
     );
@@ -182,7 +206,8 @@ class Bridge {
   }
 
   static bool isSchoolPage(Uri u) => u.host == 'www.gosuslugi.ru' && u.path.startsWith('/school');
-  static bool isEsiaPage(Uri u) => u.host.startsWith('esia.') || u.path.startsWith('/login') || u.path.contains('/esia');
+  static bool isEsiaPage(Uri u) =>
+      u.host.startsWith('esia.') || u.path.startsWith('/login') || u.path.contains('/esia');
 
   /// All portal cookies the WebView holds (httpOnly included).
   static Future<Map<String, String>> portalCookies() async {
@@ -213,121 +238,4 @@ class Bridge {
       return null;
     }
   }
-}
-
-class HarvestResult {
-  bool signedIn = false;
-  bool loginWall = false;
-  bool timedOut = false;
-  int datamart = 0;
-  Map<String, String> cookies = {};
-  String? userAgent;
-
-  /// The portal answered with a session — with or without diary data.
-  bool get ok => signedIn || datamart > 0;
-
-  /// Nothing was learned: no data, no sign-in, no login wall. Treated as a hiccup of
-  /// the hidden WebView (network, slow page) instead of a dead session.
-  bool get uncertain => !ok && !loginWall;
-
-  @override
-  String toString() => 'вход=${signedIn ? 'да' : 'нет'}, стена входа=${loginWall ? 'да' : 'нет'}, '
-      'ответов datamart=$datamart${timedOut ? ', таймаут' : ''}';
-}
-
-/// Keeps the Госуслуги/ESIA login alive across app restarts.
-///
-/// Thin aliases over [SessionVault], kept because the whole app refers to the login
-/// as «куки»: the vault stores every cookie with its domain, path and expiry instead
-/// of flattening them into name→value pairs.
-class CookieKeeper {
-  static Future<void> persist() => SessionVault.instance.save();
-
-  static Future<int> restore() => SessionVault.instance.restore();
-
-  static Future<void> clear() => SessionVault.instance.clear();
-}
-
-/// Opens www.gosuslugi.ru/school/feed in a hidden WebView (same cookie store as the
-/// login screen): refreshes acc_t through ESIA SSO when possible and lets the web app
-/// load its data, which the bridge captures.
-Future<HarvestResult> runHeadlessHarvest({Duration timeout = const Duration(seconds: 45)}) async {
-  final r = HarvestResult();
-  DateTime? lastData;
-  DateTime? esiaSince;
-  DateTime? schoolSince;
-  Uri? current;
-  final sub = Bridge.events.listen((c) {
-    if (c.isDatamart && c.status >= 200 && c.status < 300) {
-      r.datamart++;
-      lastData = DateTime.now();
-    }
-  });
-  InAppWebViewController? ctl;
-  final hw = HeadlessInAppWebView(
-    initialUrlRequest: URLRequest(url: WebUri(kMsFeedUrl)),
-    initialUserScripts: bridgeScripts(),
-    initialSettings: InAppWebViewSettings(
-      javaScriptEnabled: true,
-      domStorageEnabled: true,
-      databaseEnabled: true,
-      thirdPartyCookiesEnabled: true,
-      saveFormData: false,
-      cacheEnabled: true,
-    ),
-    onWebViewCreated: (c) {
-      ctl = c;
-      Bridge.attach(c);
-    },
-    onUpdateVisitedHistory: (c, url, _) {
-      Bridge.notePage(url);
-      if (url != null) current = Uri.tryParse(url.toString());
-    },
-    onLoadStop: (c, url) {
-      Bridge.notePage(url);
-      if (url != null) current = Uri.tryParse(url.toString());
-    },
-  );
-  final sw = Stopwatch()..start();
-  await CookieKeeper.restore();
-  try {
-    await hw.run();
-    while (sw.elapsed < timeout) {
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      final now = DateTime.now();
-      final u = current;
-      if (u != null && Bridge.isSchoolPage(u)) schoolSince ??= now;
-      if (u != null && Bridge.isEsiaPage(u)) {
-        esiaSince ??= now;
-        if (now.difference(esiaSince).inSeconds >= 8) {
-          r.loginWall = true;
-          break;
-        }
-      } else {
-        esiaSince = null;
-      }
-      // The snapshot arrived and the SPA has finished its burst of calls.
-      if (lastData != null && now.difference(lastData!).inSeconds >= 2) break;
-      // The school page is open, so acc_t was reissued even if datamart stays silent
-      // (slow network, anti-bot answer): stop instead of burning the whole timeout.
-      if (schoolSince != null && now.difference(schoolSince).inSeconds >= 10) break;
-    }
-    r.cookies = await Bridge.portalCookies();
-    r.timedOut = sw.elapsed >= timeout;
-    r.signedIn = !r.loginWall &&
-        (r.cookies['acc_t'] ?? '').isNotEmpty &&
-        (r.datamart > 0 || schoolSince != null);
-    if (r.signedIn || r.datamart > 0) await CookieKeeper.persist();
-    final c = ctl;
-    if (c != null) r.userAgent = await Bridge.userAgent(c);
-  } catch (e) {
-    Diagnostics.instance.error('скрытый WebView', e);
-  } finally {
-    await sub.cancel();
-    try {
-      await hw.dispose();
-    } catch (_) {}
-  }
-  Diagnostics.instance.add('Скрытый WebView (${sw.elapsed.inSeconds} с): $r');
-  return r;
 }

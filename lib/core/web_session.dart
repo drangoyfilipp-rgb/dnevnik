@@ -1,24 +1,25 @@
-// Полный сброс веб-сессии: иначе кнопка «Начать заново» оставляет старые cookie
-// в secure storage репозитория и данные WebView, и ошибка ЕСИА возвращается до
-// полной переустановки приложения.
-
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'bridge.dart';
-import 'diagnostics.dart';
+import 'session.dart';
 import 'repo.dart';
 
-Future<void> clearWebSession(Repo repo) async {
-  try {
-    await CookieManager.instance().deleteAllCookies();
-  } catch (e) {
-    Diagnostics.instance.error('очистка cookie WebView', e);
-  }
-  try {
-    await WebStorageManager.instance().deleteAllData();
-  } catch (e) {
-    Diagnostics.instance.error('очистка storage WebView', e);
-  }
+/// Serialize WebView cleanup between successive screens.
+Future<void> _cleanup = Future.value();
+Future<void> clearBrowserData() {
+  final job = _cleanup.then((_) async {
+    await Future.wait<void>([
+      CookieManager.instance().deleteAllCookies().then<void>((_) {}),
+      WebStorageManager.instance().deleteAllData(),
+      InAppWebViewController.clearAllCache(),
+      removeLegacyLogin((key) => const FlutterSecureStorage().delete(key: key)),
+    ]);
+  });
+  _cleanup = job.catchError((Object _) {});
+  return job;
+}
+
+Future<void> clearWebSession(Repo repo, {Future<void> Function()? purge}) async {
   await repo.resetSession();
-  await CookieKeeper.persist();
+  await (purge ?? clearBrowserData)();
 }
